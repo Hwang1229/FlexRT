@@ -28,10 +28,14 @@
 #include <deal.II/lac/dynamic_sparsity_pattern.h>
 #include <deal.II/lac/sparse_matrix.h>
 #include <deal.II/grid/tria.h>
+#include <deal.II/grid/tria_accessor.h>
+#include <deal.II/grid/tria_iterator.h>
 #include <deal.II/grid/grid_generator.h>
-#include <deal.II/grid/grid_out.h>
-#include <deal.II/grid/grid_refinement.h>
 #include <deal.II/grid/grid_tools.h>
+#include <deal.II/grid/manifold_lib.h>
+#include <deal.II/grid/grid_out.h>
+#include <deal.II/grid/grid_in.h>
+#include <deal.II/grid/grid_refinement.h>
 #include <deal.II/fe/fe_values.h>
 #include <deal.II/dofs/dof_handler.h>
 #include <deal.II/numerics/vector_tools.h>
@@ -92,6 +96,10 @@ namespace Step12
     Assert(dim >= 2, ExcNotImplemented());
     return 1.0;
   }
+
+  // Forward declaration of the AngleExtrusion class
+  template <int dimS>
+  class AngleExtrusion;
 
   // @sect3{Equation data}
   //
@@ -264,18 +272,19 @@ namespace Step12
 
 
   template <class Iterator, int dimS>
-  void Get_cellX_dof_indices(const Iterator &cell, std::vector<types::global_dof_index>& dofs)
+  void Get_cellX_dof_indices(const Iterator &cell,
+                           std::vector<types::global_dof_index> &dofs,
+                           AngleExtrusion<dimS> *angle_extr) 
   {
-    AngleExtrusion<dimS> *angle_extr = static_cast<AngleExtrusion<dimS>*>(cell->user_pointer());
     int n_dofsX = cell->get_fe().dofs_per_cell;
     int n_dofsS = angle_extr->dof_handlerS.n_dofs();
     int n_dofs = n_dofsX * n_dofsS;
     dofs.resize(n_dofs);
-    for(int i = 0; i < n_dofs; ++i)
+
+    for (int i = 0; i < n_dofs; ++i) 
     {
       dofs[i] = angle_extr->pos + i;
     }
-    
   }
 
 
@@ -358,16 +367,17 @@ namespace Step12
     std::vector<types::global_dof_index> local_dof_indices;
     std::vector<CopyDataFace>            face_data;
 
-    template <class Iterator>
-    void reinit(const Iterator &cell, unsigned int dofs_per_cell, std::vector<types::global_dof_index>& local_dof_indices_X, int numdof_S)
+    template <class Iterator, int dimS>
+    void reinit(const Iterator &cell, unsigned int dofs_per_cell,
+                      std::vector<types::global_dof_index> &local_dof_indices_X,
+                      int numdof_S, AngleExtrusion<dimS> *angle_extr) 
     {
       cell_matrix.reinit(dofs_per_cell, dofs_per_cell);
       cell_rhs.reinit(dofs_per_cell);
 
-      // local_dof_indices.resize(dofs_per_cell);
-      // cell->get_dof_indices(local_dof_indices);
-      Get_cellX_dof_indices(cell, local_dof_indices);
-    }
+      local_dof_indices.resize(dofs_per_cell);
+      Get_cellX_dof_indices(cell, local_dof_indices, angle_extr);
+    } 
   };
 
   
@@ -397,10 +407,21 @@ namespace Step12
     {
       
     }
-
-
-
-
+    // Helper function to get cell DoF indices
+    template <int dimX, int dimS>
+    void Get_cellX_dof_indices(const typename DoFHandler<dimX>::active_cell_iterator &cell,
+                           std::vector<types::global_dof_index> &dofs,
+                           AngleExtrusion<dimS> *angle_extr) 
+                           {
+                              int n_dofsX = cell->get_fe().dofs_per_cell;
+                              int n_dofsS = angle_extr->dof_handlerS.n_dofs();
+                              int n_dofs = n_dofsX * n_dofsS;
+                              dofs.resize(n_dofs);
+                              for (int i = 0; i < n_dofs; ++i) 
+                              {
+                                 dofs[i] = angle_extr->pos + i;
+                              }
+                            }
 
 
   template <int dim,
@@ -427,11 +448,11 @@ namespace Step12
     for (const auto &cell : dof.active_cell_iterators())
         {
           AngleExtrusion<dimS> *angle_extr_this = static_cast<AngleExtrusion<dimS>*>(cell->user_pointer());
+
           const unsigned int n_dofs_on_this_cell =
             angle_extr_this->dof_handlerS.n_dofs() * cell->get_fe().n_dofs_per_cell();
           dofs_on_this_cell.resize(n_dofs_on_this_cell);
-          Get_cellX_dof_indices<typename DoFHandler<dim, spacedim>::active_cell_iterator, dimS>(cell, dofs_on_this_cell);
-
+          Get_cellX_dof_indices<decltype(cell), dimS>(cell, dofs_on_this_cell, angle_extr_this);
           // make sparsity pattern for this cell. if no constraints pattern
           // was given, then the following call acts as if simply no
           // constraints existed
@@ -472,9 +493,9 @@ namespace Step12
 
                           AngleExtrusion<dimS> *angle_extr_other = static_cast<AngleExtrusion<dimS>*>(sub_neighbor->user_pointer());
                           const unsigned int n_dofs_on_neighbor =
-                            angle_extr_other->dof_handlerS.n_dofs() * sub_neighbor->get_fe().n_dofs_per_cell();
+                          angle_extr_other->dof_handlerS.n_dofs() * sub_neighbor->get_fe().n_dofs_per_cell();
                           dofs_on_other_cell.resize(n_dofs_on_neighbor);
-                          Get_cellX_dof_indices<typename DoFHandler<dim, spacedim>::level_cell_iterator, dimS>(sub_neighbor, dofs_on_other_cell);
+                          Get_cellX_dof_indices<decltype(sub_neighbor), dimS>(sub_neighbor, dofs_on_other_cell, angle_extr_other);
 
                           constraints.add_entries_local_to_global(
                             dofs_on_this_cell,
@@ -513,7 +534,8 @@ namespace Step12
                       const unsigned int n_dofs_on_neighbor =
                         angle_extr_other->dof_handlerS.n_dofs() * neighbor->get_fe().n_dofs_per_cell();
                       dofs_on_other_cell.resize(n_dofs_on_neighbor);
-                      Get_cellX_dof_indices<typename DoFHandler<dim, spacedim>::level_cell_iterator, dimS>(neighbor, dofs_on_other_cell);
+
+                      Get_cellX_dof_indices<decltype(neighbor), dimS>(neighbor, dofs_on_other_cell, angle_extr_other);
 
 
                       constraints.add_entries_local_to_global(
@@ -610,7 +632,11 @@ namespace Step12
     private:
     std::map<CellId, std::vector<typename DoFHandler<dimX>::active_cell_iterator> > base2leaves_map;
     static int slab_next;
+    AngleExtrusion<dimS> *angle_extr;
   };
+
+  template <int dimX, int dimS>
+  int Slab<dimX, dimS>::slab_next = 0;// initialize the static member
 
   template <int dimX, int dimS>
   Slab<dimX, dimS>::Slab()
@@ -624,16 +650,13 @@ namespace Step12
   }
 
   template <int dimX, int dimS>
-  int Slab<dimX, dimS>::slab_next = 0;// initialize the static member
-
-  template <int dimX, int dimS>
   void Slab<dimX, dimS>::init(Triangulation<dimX>&   triangulationXin, const typename Triangulation<dimS>::active_cell_iterator & cell)
   {
     triangulationX.copy_triangulation(triangulationXin);
     GridGenerator::hyper_rectangle(triangulationS, cell->vertex(0), cell->vertex(3));
     for (auto & cellX : triangulationX.active_cell_iterators())
     {
-      AngleExtrusion<dimS> *angle_extr = new AngleExtrusion<dimS>;
+      angle_extr = new AngleExtrusion<dimS>();
       angle_extr->triangulationS.copy_triangulation(triangulationS);
       cellX->set_user_pointer(static_cast<void*>(angle_extr));
     }
@@ -655,7 +678,8 @@ namespace Step12
     // first need to distribute the DoFs.
     dof_handlerX.distribute_dofs(feX);
     dof_handlerS.distribute_dofs(feS); ///
-    n_dofs = 0;
+    angle_extr->dof_handlerS.distribute_dofs(angle_extr->feS);
+    n_dofs = dof_handlerX.n_dofs() * angle_extr->dof_handlerS.n_dofs();
     for (auto & cellX: dof_handlerX.active_cell_iterators())
     {
       AngleExtrusion<dimS> *angle_extr = static_cast<AngleExtrusion<dimS>*>(cellX->user_pointer());
@@ -681,6 +705,10 @@ namespace Step12
 
     // then we also need to specify the sparsity pattern for DG RTE. 
     Make_RTE_slab_sparsity_parttern<dimX, dimS, dimX, DynamicSparsityPattern>(dof_handlerX, dsp);
+    const FE_DGQ<dimX> feXS(3);
+    DoFHandler<dimX>   dof_handlerXS(triangulationX);
+    dof_handlerXS.distribute_dofs(feXS);
+    DoFTools::make_flux_sparsity_pattern(dof_handlerXS, dsp);
     sparsity_pattern.copy_from(dsp);
 
     // Finally, we set up the structure of all components of the linear system.
@@ -715,7 +743,7 @@ namespace Step12
       std::vector<types::global_dof_index> local_dof_indices_X(n_dofs_X);
       cellX->get_dof_indices(local_dof_indices_X);
       CopyData copy_data;
-      copy_data.reinit(cellX, n_dofs, local_dof_indices_X, n_dofs_S);
+      copy_data.reinit(cellX, n_dofs, local_dof_indices_X, n_dofs_S, angle_extr);
 
       const auto &q_points = fe_X.get_quadrature_points();
 
@@ -757,18 +785,21 @@ namespace Step12
     BoundaryValues<dimX, dimS> boundary_function;
     InternalSource<dimX> source_function;
 
+    // Declare `angle_extr` once outside the lambda functions
+    AngleExtrusion<dimS> *angle_extr = nullptr;
+
 
     // This is the function that will be executed for each cell.
     const auto cell_worker = [&](const Iterator &  cell,
                                  ScratchData<dimX> &scratch_data,
                                  CopyData &        copy_data) { 
-      AngleExtrusion<dimS> *angle_extr = static_cast<AngleExtrusion<dimS>*>(cell->user_pointer());
+      angle_extr = static_cast<AngleExtrusion<dimS>*>(cell->user_pointer());
       int n_dofs_X = cell->get_fe().dofs_per_cell;
       int n_dofs_S = angle_extr->dof_handlerS.n_dofs();
       int n_dofs = n_dofs_X * n_dofs_S;
       std::vector<types::global_dof_index> local_dof_indices_X(n_dofs_X);
       cell->get_dof_indices(local_dof_indices_X);
-      copy_data.reinit(cell, n_dofs, local_dof_indices_X, n_dofs_S);
+      copy_data.reinit(cell, n_dofs, local_dof_indices_X, n_dofs_S, angle_extr);
 
       scratch_data.fe_values.reinit(cell);
 
@@ -781,7 +812,7 @@ namespace Step12
       double inverse_pi = 1.0 / M_PI;
 
 
-      AngleExtrusion<dimS> *angle_extr = static_cast<AngleExtrusion<dimS>*>(cell->user_pointer());
+      angle_extr = static_cast<AngleExtrusion<dimS>*>(cell->user_pointer());
       int local_pos = 0;
       for (auto & cellS: angle_extr->dof_handlerS.active_cell_iterators())
       {
@@ -856,9 +887,9 @@ namespace Step12
       const std::vector<double> &        JxW_X     = fe_face.get_JxW_values();
       const std::vector<Tensor<1, dimX>> &normals = fe_face.get_normal_vectors();
 
+      std::vector<Point<dimS>> q_points_S;
       std::vector<double> g(q_points.size() * q_points_S.size());
-      boundary_function.value_list(q_points, q_points_S, g);
-      AngleExtrusion<dimS> *angle_extr = static_cast<AngleExtrusion<dimS>*>(cell->user_pointer());
+      angle_extr = static_cast<AngleExtrusion<dimS>*>(cell->user_pointer());
       int local_pos = 0;
       for (auto & cellS: angle_extr->dof_handlerS.active_cell_iterators())
       {
@@ -869,6 +900,9 @@ namespace Step12
                                                     update_JxW_values);
         fe_S.reinit(cellS);
         const auto &q_points_S = fe_S.get_quadrature_points();
+        g.resize(q_points.size() * q_points_S.size());
+        boundary_function.value_list(q_points, q_points_S, g);
+
         const unsigned int n_dofs_S_i = fe_S.get_fe().n_dofs_per_cell();
         const std::vector<double> &JxW_S  = fe_S.get_JxW_values();
         int n_dofs_i = n_facet_dofs * n_dofs_S_i;
@@ -933,7 +967,7 @@ namespace Step12
       fe_iv.reinit(cell, f, sf, ncell, nf, nsf);
       const auto &q_points = fe_iv.get_quadrature_points();
 
-      AngleExtrusion<dimS> *angle_extr = static_cast<AngleExtrusion<dimS>*>(cell->user_pointer());
+      angle_extr = static_cast<AngleExtrusion<dimS>*>(cell->user_pointer());
       AngleExtrusion<dimS> *nei_angle_extr = static_cast<AngleExtrusion<dimS>*>(ncell->user_pointer());
       std::vector<std::pair<Iterator, Iterator> > cellSInterfaces;
       Collect_neighbor_cellS(angle_extr->dof_handlerS, nei_angle_extr->dof_handlerS, cellSInterfaces);
@@ -942,14 +976,22 @@ namespace Step12
       CopyDataFace &copy_data_face = copy_data.face_data.back();
 
       const unsigned int n_dofs_X        = fe_iv.n_current_interface_dofs();
+      int n_dofs_S = angle_extr->dof_handlerS.n_dofs();
       const unsigned int n_dofs = n_dofs_X * n_dofs_S;
       std::vector<types::global_dof_index> joint_dof_indices_X;
       joint_dof_indices_X = fe_iv.get_interface_dof_indices();
       Local_dof_indices4Hypercells(joint_dof_indices_X, n_dofs_S, copy_data_face.joint_dof_indices);
 
+      FEValues<dimS> fe_S( angle_extr->mappingS, angle_extr->feS, quadratureS,      update_values |
+                                                    update_gradients |
+                                                    update_quadrature_points |
+                                                    update_JxW_values);
+
       copy_data_face.cell_matrix.reinit(n_dofs, n_dofs);
+      const auto &q_points_S = fe_S.get_quadrature_points();
 
       const std::vector<double> &        JxW_X     = fe_iv.get_JxW_values();
+      const std::vector<double> &        JxW_S     = fe_S.get_JxW_values();
       const std::vector<Tensor<1, dimX>> &normals = fe_iv.get_normal_vectors();
 
       for (unsigned int pointX = 0; pointX < q_points.size(); ++pointX)
@@ -1094,9 +1136,7 @@ namespace Step12
   template <int dimX, int dimS>
   void Slab<dimX, dimS>::output_results(const unsigned int cycle)
   {
-    const std::string filename = "solution-" + std::to_string(cycle) + "-" + std::to_string(i_slab) + ".vtk";
-    std::cout << "  Writing solution to <" << filename << '>' << std::endl;
-    std::ofstream output(filename);
+    
 
     const Point<dimS> p_S_center(0.5, 0.5);
     const Quadrature<dimS> center_quad(p_S_center);
@@ -1120,13 +1160,20 @@ namespace Step12
         {
           solution_center_S(i) += center_S_shape_values[j] * solution(i*n_dofs_S+j);
         }
+        solution_center_S(i) *= 1.0/(5.670374419e-8);
+        solution_center_S(i) = pow(solution_center_S(i),0.25);
       }
     }
 
+    Point<dimS> S_center;
+    S_center = dof_handlerS.begin_active()->center();
 
+    const std::string filename = "FlexRT-"+ std::to_string(i_slab)  + "-"+ std::to_string(cycle)  + ".vtk";
+    std::cout << "  Writing solution to <" << filename << '>     ' << std::to_string(S_center(0)/numbers::PI) << ",\t" << std::to_string(S_center(1)) << std::endl;
+    std::ofstream output(filename);
     DataOut<dimX> data_out;
     data_out.attach_dof_handler(dof_handlerX);
-    data_out.add_data_vector(solution_center_S, "I", DataOut<dimX>::type_dof_data);
+    data_out.add_data_vector(solution_center_S, "T", DataOut<dimX>::type_dof_data);
     data_out.build_patches(mappingX);
     data_out.write_vtk(output);
 
@@ -1397,6 +1444,35 @@ namespace Step12
     
   }
 
+  template <int dimX>
+  void print_mesh_info(const Triangulation<dimX> &triangulationX,
+                       const std::string &       filename)
+  {
+    std::cout << "Mesh info:" << std::endl
+              << " dimension: " << dimX << std::endl
+              << " no. of cells: " << triangulationX.n_active_cells() << std::endl;
+ 
+    {
+      std::map<types::boundary_id, unsigned int> boundary_count;
+      for (const auto &face : triangulationX.active_face_iterators())
+        if (face->at_boundary())
+          boundary_count[face->boundary_id()]++;
+ 
+      std::cout << " boundary indicators: ";
+      for (const std::pair<const types::boundary_id, unsigned int> &pair :
+           boundary_count)
+        {
+        std::cout << pair.first << '(' << pair.second << " times) ";
+        }
+      std::cout << std::endl;
+    }
+ 
+    std::ofstream out(filename);
+    GridOut       grid_out;
+    grid_out.write_vtu(triangulationX, out);
+    std::cout << " written to " << filename << std::endl << std::endl;
+  }
+
 
   // The following <code>run</code> function is similar to previous examples.
   template <int dimX, int dimS>
@@ -1433,10 +1509,10 @@ namespace Step12
       // // std::cout << "  Number of degrees of freedom: " << dof_handlerX.n_dofs()
       //           // << std::endl;
 
-      // assemble_system();
-      // solve();
+      assemble_system();
+      solve();
 
-      // output_results(cycle);
+      output_results(cycle);
     }
   }
 } // namespace Step12
