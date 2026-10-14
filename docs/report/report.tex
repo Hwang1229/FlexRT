@@ -1,0 +1,929 @@
+\documentclass[11pt]{article}
+
+\usepackage[margin=2.5cm]{geometry}
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage{amsmath,amssymb,amsthm,bm}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{multirow}
+\usepackage{array}
+\usepackage{xcolor}
+\usepackage{algorithm}
+\usepackage{algpseudocode}
+\usepackage{enumitem}
+% allow line breaks after underscores (long code names)
+\let\origunderscore\_
+\renewcommand*{\_}{\origunderscore\allowbreak}
+\usepackage[numbers,sort&compress]{natbib}
+\usepackage[colorlinks=true,linkcolor=blue!50!black,citecolor=green!40!black,urlcolor=blue!60!black]{hyperref}
+
+\graphicspath{{../../runs/space_angle/}{../../runs/route_B/}{../../runs/quad_meshes/}{../../runs/space_angle_3d/}%
+  {../../runs/ray_effect/}{../../hyperforest/runs/searchlight4d/}{../../hyperforest/runs/searchlight5d/}%
+  {../../hyperforest/runs/degrees/}{../../hyperforest/runs/hp/}{../../hyperforest/runs/optics/}}
+
+\newcommand{\R}{\mathbb{R}}
+\newcommand{\s}{\bm{s}}
+\newcommand{\x}{\bm{x}}
+\newcommand{\n}{\bm{n}}
+\newcommand{\Sph}{\mathbb{S}^2}
+\newcommand{\dd}{\,\mathrm{d}}
+\newcommand{\code}[1]{\texttt{#1}}
+\newcommand{\todo}[1]{\textcolor{red}{[TODO: #1]}}
+\newtheorem{remark}{Remark}
+\setlength{\emergencystretch}{2em}
+
+\title{Adaptive Discontinuous Galerkin Methods in Phase Space\\for the Radiative Transfer Equation:\\
+Solvers, the \textsf{hyperforest} Library, and Numerical Experiments\\[0.5em]
+\large Technical report (draft)}
+\author{Hang Wang}
+\date{October 2026}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+This report documents a family of discontinuous Galerkin (DG) solvers for the steady,
+monochromatic radiative transfer equation (RTE) that are adaptive in space and in angle, and
+the library \textsf{hyperforest} on which the most general of them is built. Starting from four
+existing deal.II-based programs (plane-parallel, axisymmetric and two-dimensional space-adaptive
+solvers), we (i) identify and correct several defects that affected the results, (ii) add
+matrix-free low-rank scattering and transport-sweep preconditioners, (iii) develop three
+strategies for space--angle adaptivity on tensor-product phase-space elements $K\times S$:
+an angular quadtree whose leaves carry their own spatial meshes (route~A), a spatial mesh whose
+cells carry their own angular trees (route~B), and isotropic refinement of the phase-space
+element itself on a forest of $2^D$-trees (route~C), and (iv) implement \textsf{hyperforest}, a
+header-only, p4est-like parallel forest of $2^D$-trees for any dimension $D$ with a deal.II
+adapter. On top of route~C we add a pipelined parallel transport sweep, anisotropic scattering
+via spherical-harmonic moments on a hierarchical union ``moment mesh'', optical boundary and
+interface conditions (graded refractive index, specular, Fresnel, diffuse and directionally
+diffuse walls, Fresnel interfaces), a coarse space for light trapped between mirrors, and
+per-element polynomial degrees in space and angle with hp-adaptivity. All discretizations are
+verified by exactness tests on nonconforming meshes and by exact or independent reference
+solutions; results are reported for searchlight, slab, box-source (ray-effect), graded-index and
+reflector benchmarks in four- and five-dimensional phase space.
+\end{abstract}
+
+\tableofcontents
+\newpage
+
+%=====================================================================
+\section{Introduction}\label{sec:intro}
+%=====================================================================
+
+The radiative transfer equation describes the intensity $I(\x,\s)$ of radiation at a point
+$\x\in X\subset\R^{d_x}$ travelling in direction $\s\in\Sph$ \cite{Chandrasekhar1960,Modest2021}.
+Its phase space $X\times\Sph$ has dimension $D=d_x+2$, i.e.\ four for planar and five for
+three-dimensional problems. Solutions are frequently localized in phase space: a collimated beam
+occupies a thin set in both position and direction, the uncollided flux of a small source is
+confined to a cone of directions whose width decreases with the distance from the source, and
+radiation trapped by total internal reflection concentrates near the critical angle. Uniform
+discretizations of such solutions are wasteful, and fixed angular quadratures produce the
+well-known ray effects \cite{Lathrop1968,Lathrop1971}. This motivates discretizations that adapt
+\emph{jointly} in space and angle.
+
+The DG method for transport goes back to Reed and Hill \cite{ReedHill1973} and Lesaint and
+Raviart \cite{LesaintRaviart1974}. Space--angle DG methods, where the angular variable is also
+discretized by discontinuous finite elements, allow local angular refinement
+\cite{KophaziLathouwers2015,Houston2024,Wang2023thesis}. Software for adaptive meshes beyond
+three dimensions is scarce: p4est \cite{Burstedde2011} and deal.II \cite{dealII95} support
+$d\le 3$; hyper.deal \cite{Munch2021} forms tensor products of two deal.II meshes but does not
+refine locally in phase space; Peano \cite{Weinzierl2019} handles $d$-dimensional spacetrees with
+three-way splitting. This report describes the solvers and the library \textsf{hyperforest}
+developed to close this gap, and collects the numerical evidence obtained so far.
+
+\paragraph{Overview of the codes.}
+Table~\ref{tab:codes} lists the programs. The four original programs are kept unchanged in
+\code{original/}; the corrected and extended versions live at the top level of the FlexRT
+repository. \textsf{hyperforest} is also available as a standalone library.
+
+\begin{table}[ht]
+\centering\small
+\begin{tabular}{@{}p{6.1cm}p{8.4cm}@{}}
+\toprule
+Program / component & Content \\
+\midrule
+\code{plane\_parallel.cc} & 1D space $\times$ 1D angle ($z,\mu$), no scattering; exact solution \\
+\code{plane\_parallel\_phase.cc} & the same with anisotropic (F2) scattering; matrix-free low-rank scattering \\
+\code{axisymmetric.cc} & axisymmetric geometry \\
+\code{hyper\_RTE\_space\_adaptive\_square.cc} & 2D space $\times$ 2D angle, spatial adaptivity per angular slab \\
+\code{hyper\_RTE\_space\_angle\_adaptive.cc} & route~A: angular quadtree of slabs, each with its own spatial mesh; 2D and 3D space \\
+\code{hyper\_RTE\_space\_angle\_adaptive\_B.cc} & route~B: one spatial mesh, an angular tree per spatial cell \\
+\code{rte\_space\_angle\_common.h} & spherical harmonics, 1D $S_N$ reference, test cases and exact solutions \\
+\code{hyperforest/} & route~C: parallel forest of $2^D$-trees + deal.II adapter; the 4D/5D phase-space solver \code{rte\_phase\_space} with optics and hp \\
+\bottomrule
+\end{tabular}
+\caption{Programs and components.}\label{tab:codes}
+\end{table}
+
+%=====================================================================
+\section{Model problem}\label{sec:model}
+%=====================================================================
+
+\subsection{The radiative transfer equation}
+We consider the steady, monochromatic RTE in a domain $X\subset\R^{d_x}$, $d_x\in\{2,3\}$,
+\begin{equation}\label{eq:rte}
+  \s\cdot\nabla_{\x} I + \beta I = \frac{\sigma_s}{4\pi}\int_{\Sph} p(\s\cdot\s')\,I(\x,\s')\dd\s' + q(\x,\s),
+  \qquad \beta=\kappa+\sigma_s,
+\end{equation}
+with absorption $\kappa$, scattering $\sigma_s$, phase function $p$ normalized by
+$\frac{1}{4\pi}\int p\dd\s'=1$, and source $q$. On the inflow boundary
+$\Gamma^- = \{(\x,\s)\in\partial X\times\Sph:\ \s\cdot\n(\x)<0\}$ the intensity is prescribed,
+$I=g$, or given by reflection conditions (Section~\ref{sec:optics}).
+
+Directions are parametrized by azimuth $\varphi\in(-\pi,\pi]$ (periodic) and $\mu=\cos\theta\in[-1,1]$,
+\begin{equation}
+  \s(\varphi,\mu) = \bigl(\sqrt{1-\mu^2}\cos\varphi,\ \sqrt{1-\mu^2}\sin\varphi,\ \mu\bigr),\qquad
+  \dd\s = \dd\varphi\dd\mu .
+\end{equation}
+For planar problems ($d_x=2$, data independent of $z$) the solution satisfies
+$I(\varphi,\mu)=I(\varphi,-\mu)$; we compute on $\mu\in[0,1]$ only and multiply all angular
+integrals over the sphere by two.
+
+\subsection{Scattering by spherical-harmonic moments}\label{sec:moments}
+The phase function is given by its Legendre expansion $p(\cos\Theta)=\sum_{l=0}^{L}A_l P_l(\cos\Theta)$,
+$A_0=1$. Presets used below are isotropic ($A_0=1$), linear ($1+\s\cdot\s'$), Rayleigh
+($A=(1,0,\tfrac12)$), the F2 function of Kim and Lee \cite{KimLee1988} ($L=7$) and truncated
+Henyey--Greenstein \cite{HenyeyGreenstein1941}, $A_l=(2l+1)g^l$. With real orthonormal spherical
+harmonics $R_{lm}$ and the addition theorem
+$P_l(\s\cdot\s') = \frac{4\pi}{2l+1}\sum_{m=-l}^{l}R_{lm}(\s)R_{lm}(\s')$, the scattering term becomes
+\begin{equation}\label{eq:scat}
+  \frac{\sigma_s}{4\pi}\int_{\Sph}p(\s\cdot\s')I(\s')\dd\s'
+   = \sigma_s\sum_{l=0}^{L}\frac{A_l}{2l+1}\sum_{m=-l}^{l}R_{lm}(\s)\,M_{lm}(\x),\qquad
+  M_{lm}(\x)=\int_{\Sph}R_{lm}(\s')I(\x,\s')\dd\s'.
+\end{equation}
+This is an exact rewriting of the double integral when $p$ is a finite Legendre series. It is
+\emph{not} a $P_N$ discretization of $I$: the intensity remains discretized by DG in angle, and
+only the kernel is factorized. For planar problems only harmonics even in $\mu$ ($l+|m|$ even)
+are needed, $(L+1)(L+2)/2$ in total; in 3D all $(L+1)^2$ are kept. The scalar flux is
+$\phi=\sqrt{4\pi}\,M_{00}$.
+
+\subsection{Graded refractive index}\label{sec:grin}
+In a medium with refractive index $n(\x)$, rays bend according to $\dd(n\s)/\dd\ell=\nabla n$.
+With $\bm g=\nabla\ln n$ the RTE becomes \cite{HaqueGRIN}
+\begin{equation}\label{eq:grin}
+  \s\cdot\nabla I + \dot\varphi\,\partial_\varphi I + \dot\mu\,\partial_\mu I + (\beta-2\bm g\cdot\s)I
+  = n^2\kappa I_b + \text{scattering},
+\end{equation}
+\begin{equation}
+  \dot\mu = -\mu\,(g_xs_x+g_ys_y)+(1-\mu^2)g_z,\qquad
+  \dot\varphi = \frac{g_y\cos\varphi-g_x\sin\varphi}{\sqrt{1-\mu^2}} .
+\end{equation}
+In contrast to \eqref{eq:rte}, the angular faces of a phase-space element now carry an upwind flux.
+In radiative equilibrium $n^2\kappa I_b=\kappa\phi/4\pi$ acts like isotropic scattering with
+coefficient $\kappa$, so the problem remains linear; the temperature follows from
+$T=(\phi/(4\sigma n^2))^{1/4}$.
+
+\subsection{Reflecting walls and interfaces}\label{sec:optics}
+All boundary conditions below define the inflow value $I^*(\x,\s)$ on $\Gamma^-$.
+\begin{itemize}[leftmargin=*]
+\item \emph{Specular}: $I^*=\rho_s I(\x,\s_r)$, $\s_r=\s-2(\s\cdot\n)\n$.
+\item \emph{Fresnel wall} towards an exterior medium of index $n_e$ with radiance $I_e$:
+  $I^*=\rho(\theta)I(\x,\s_r)+\tau\,(n/n_e)^2I_e$, with the unpolarized Fresnel reflectance
+  $\rho=(\rho_s+\rho_p)/2$, $\tau=1-\rho$, including total internal reflection.
+\item \emph{Fresnel interface} between materials $k$ and $j$:
+  $I_k^*=\rho_k I_k(\s_r)+\tau_j\,(n_k/n_j)^2 I_j(\s_i)$, $\s_i$ from Snell's law backwards.
+  Thermal equilibrium $I=n^2I_b$ in both media holds exactly iff $\rho_k+\tau_j=1$ and the
+  radiance scales with $(n_k/n_j)^2$ (reciprocity); this is used as a test.
+\item \emph{Diffuse}: $I^*=\frac{\rho_d}{\pi}\,q_w(\x)$ with the outgoing flux
+  $q_w(\x)=\int_{\s\cdot\n>0}(\s\cdot\n)I(\x,\s)\dd\s$.
+\item \emph{Directionally diffuse (BRDF)} \cite{WangJQSRT2023}:
+  $I^*(\s)=g+\int_{\s'\cdot\n>0}\rho''(\s,\s')I(\s')\,\s'\cdot\n\dd\s'$ with the Phong lobe
+  $\rho''=\frac{a_p+2}{2\pi}\cos^{a_p}\Theta$, $a_p=2a_b^{-2}-2$, $\Theta$ the angle between the
+  inner normal and the half vector of $\s$ and $-\s'$. The limits are specular ($a_b\to0$) and
+  uniformly diffuse ($a_b=1$, $\rho''=1/\pi$).
+\end{itemize}
+
+\begin{remark}[Energy conservation of the Phong lobe]
+The normalization $(a_p+2)/(2\pi)$ belongs to a lobe in the angle between the outgoing and the
+specular direction, not to the half-vector lobe. The directional albedo
+$R(\s')=\int_{\s\cdot\n<0}\rho''|\s\cdot\n|\dd\s$ then tends to $4\cos\theta'$ for sharp lobes
+(e.g.\ $3.92$, $1.98$, $0.30$ at incidence $0^\circ,45^\circ,75^\circ$ for $a_b=0.1$). The default
+implementation therefore normalizes per incidence, $\rho''=\rho_b D(\s,\s')/R_D(\s')$, so that a
+white wall conserves energy; the literal form is available as an option.
+\end{remark}
+
+%=====================================================================
+\section{Phase-space discretization}\label{sec:disc}
+%=====================================================================
+
+\subsection{Phase-space elements and the three routes}
+The phase space $Z=X\times\mathcal S$, $\mathcal S=(-\pi,\pi]\times[\mu_{\min},1]$, is covered by
+tensor-product elements $E=K\times S$, $K$ a quadrilateral/hexahedral spatial cell, $S$ an
+axis-parallel box in $(\varphi,\mu)$. The three adaptive routes differ in how the set of elements
+is organized and refined:
+\begin{itemize}[leftmargin=*]
+\item \textbf{Route A}: an angular quadtree whose leaves $S$ (``slabs'') each carry their own
+  adaptive spatial mesh $\mathcal T_S$; elements are $\{K\times S: K\in\mathcal T_S\}$.
+  Spatial refinement is local in phase space; angular refinement of a slab is global in space.
+\item \textbf{Route B}: one spatial mesh; every cell $K$ carries its own angular quadtree $T(K)$.
+  Angular refinement is local; spatial refinement of $K$ applies to all its directions.
+\item \textbf{Route C}: $K\times S$ is a single cell of a $D$-dimensional forest of $2^D$-trees
+  and is refined isotropically into $2^D$ children (16 for $D=4$, 32 for $D=5$).
+  Both resolutions are local in phase space, but they are coupled; anisotropy is provided by
+  per-element polynomial degrees (Section~\ref{sec:hp}).
+\end{itemize}
+
+\subsection{Tensor-product DG space}
+On every element
+\begin{equation}
+  V_h(E) = Q_{p_x}(K)\otimes Q_{p_s}(S),\qquad
+  v(\x,\s)=\sum_{i,j}v_{ij}\,\varphi_i(\x)\,\psi_j(\varphi,\mu),
+\end{equation}
+where $\varphi_i$ are Lagrange polynomials on the Gauss--Lobatto points of the reference cell mapped
+by the d-linear map of $K$ (identical to deal.II's \code{FE\_DGQ}) and $\psi_j$ are the
+corresponding polynomials in the angular box. The hyper index is $k=i\,n_S+j$. The default is
+$p_x=p_s=1$: 16 degrees of freedom per element for $d_x=2$, 32 for $d_x=3$.
+
+\subsection{Upwind DG in strong form}
+Let $(a)^-=\max(-a,0)$. The discrete problem reads: find $I_h\in V_h$ such that for every element
+$E=K\times S$ and every $v\in V_h(E)$
+\begin{equation}\label{eq:dg}
+  \int_E(\s\cdot\nabla_{\x}I_h+\beta I_h)\,v
+  +\int_{\partial K\times S}(\s\cdot\n_K)^-\bigl(I_h^{\mathrm{int}}-I^{\mathrm{ext}}\bigr)v
+  =\int_E(\mathcal S I_h+q)\,v,
+\end{equation}
+where $I^{\mathrm{ext}}$ is the trace of the upwind neighbour, the boundary datum $g$, or the
+reflected/refracted intensity of Section~\ref{sec:optics}. In graded media \eqref{eq:grin} adds the
+volume terms $(\dot\varphi\partial_\varphi+\dot\mu\partial_\mu-2\bm g\cdot\s)I_h$ and analogous
+inflow terms on the angular faces with the angular velocity $(\dot\varphi,\dot\mu)$ in place of
+$\s\cdot\n_K$; the inflow side is decided per quadrature point since the velocity changes sign
+within a face.
+
+Two properties of the strong form are used throughout:
+\begin{enumerate}[leftmargin=*]
+\item \emph{Element-wise assembly.} Each element only integrates its own inflow faces. Rows are
+  therefore assembled independently, without face loops or write conflicts.
+\item \emph{Exactness.} If the exact solution lies in $V_h$ and is continuous across faces
+  (and the data are integrated with the same rules as the matrix), it satisfies \eqref{eq:dg}
+  exactly on any mesh, conforming or not. This yields round-off-level tests for every new feature.
+\end{enumerate}
+
+\subsection{Nonconforming faces}\label{sec:nonconforming}
+Across a spatial face $F$ of $K$, the element $K\times S$ may border several leaves
+$K'\times S'$ that are smaller or larger in space and/or in angle. Each neighbour defines a
+\emph{face piece}, the intersection $(F\cap F')\times(S\cap S')$; quadrature points are placed on
+the piece in the reference coordinates of $E$ and mapped to the reference coordinates of the
+neighbour by an affine map $\hat\xi'_{\pi(d)}=a_d\hat\xi_d+b_d$ (a signed permutation with scaling,
+Section~\ref{sec:connectivity}). Hanging faces in space and in angle are therefore treated
+identically, and no projection between angular meshes is required. Off-diagonal blocks involve
+only the basis functions that do not vanish on the face (face degrees of freedom).
+
+\subsection{Quadrature}\label{sec:quadrature}
+Element integrals use tensor Gauss rules with $p_x+1$ points per spatial and $p_s+2$ per angular
+axis ($2$ and $3$ for Q1$\times$Q1); the angular rule is inexact because $\s(\varphi,\mu)$ is not
+polynomial. All quantities that must match the matrix for exactness (boundary data, incoming
+weights of diffuse and BRDF walls, coupling points of reflections) use the same rules. Further
+details: inflow data of narrow beams are integrated with composite rules (sub-cells of at most
+$\pi/64\times1/32$), angular cells touching a pole are integrated in $\theta$ in graded media, and
+the angular moments $\int_S R_{lm}\psi_j$ are computed in $(\varphi,\theta)$ coordinates, where
+$R_{lm}$ is smooth, with $\max(4,L/2+3)+2(p_s-1)$ points on panels of $\pi/8\times\pi/16$.
+
+\subsection{Scattering on the moment mesh}\label{sec:momentmesh}
+In routes A and C, elements covering a point $\x$ have spatial factors $K$ of different sizes, so
+$M_{lm}(\x)$ in \eqref{eq:scat} is a piecewise polynomial on their \emph{common refinement}. Since
+all spatial factors are dyadic refinements of the same coarse cells, any two are nested or
+disjoint, and the common refinement $\mathcal U$ is the leaf set of the tree formed by all strict
+ancestors of all spatial factors (the \emph{moment mesh}). The scattering source is evaluated
+exactly and in $O(|\mathcal U|\cdot n_{\mathrm{mom}})$ operations:
+\begin{enumerate}[leftmargin=*]
+\item every element $K\times S$ adds $\int_S R_{lm}\,I_h\dd\s$, a polynomial on $K$, to the
+  node $K$ of the tree;
+\item \emph{push down}: from the roots to the leaves, parent coefficients are prolongated to the
+  children (nested spaces, exact);
+\item on every leaf $u$, $\int_u M_{lm}\varphi_a\dd\x$ is formed with its mass matrix;
+\item \emph{pull up}: the integrals are restricted to the ancestors by the transposed
+  prolongation, so that every $K$ obtains $\int_K M_{lm}\varphi_i\dd\x$;
+\item the element right-hand side is
+  $\sigma_s\sum_{lm}\frac{A_l}{2l+1}\bigl(\int_S R_{lm}\psi_j\bigr)\bigl(\int_K M_{lm}\varphi_i\bigr)$.
+\end{enumerate}
+In route~B all angular cells of a spatial cell share its spatial basis, so the moments are exact
+$Q_{p_x}$ fields on the spatial mesh and no moment mesh is needed. In route~C the moment mesh is
+replicated on all MPI ranks and summed by one \code{MPI\_Allreduce}; the outgoing flux of diffuse
+walls and the panel moments of BRDF walls are handled in the same way on the wall traces of the
+moment mesh.
+
+\subsection{Couplings of reflections, diffuse and BRDF walls}
+Specular and Fresnel couplings are point couplings in phase space: the target direction may lie in
+any angular cell, possibly on another rank. The library locates the target leaves by their
+space-filling-curve position and adds them to the ghost layer (\code{Forest::locate\_points});
+the couplings then become ordinary off-diagonal blocks. Diffuse walls need only the flux moment
+$q_w$. The BRDF kernel is not separable; it is handled by product integration: the outgoing
+hemisphere is covered by panels aligned with a fixed level of the angular tree, the smooth factor
+$F(\s,\s')=\rho''(\s,\s')(\s'\cdot\n)_+$ is interpolated at the $4\times4$ Gauss points $\s'_k$ of
+every panel, and $I^*(\x,\s)=\sum_kF(\s,\s'_k)m_k(\x)$ with panel moments $m_k=\int_PL_kI_h$ that
+are integrated exactly against the discontinuous discrete solution.
+
+%=====================================================================
+\section{Linear solvers}\label{sec:solvers}
+%=====================================================================
+
+\subsection{Operator form}
+Writing $A$ for the block matrix of transport, extinction and reflection couplings, $\mathcal S$
+for scattering and $\mathcal R$ for the diffuse/BRDF wall operators, the discrete problem is
+\begin{equation}
+  (A-\mathcal S-\mathcal R)\,I=b .
+\end{equation}
+Routes A and B use source iteration over slabs/angular groups with sweeps or GMRES inside; route~C
+applies flexible GMRES \cite{SaadSchultz1986,Saad1993} to the whole system, preconditioned by a
+transport sweep, so that scattering needs no outer iteration.
+
+\subsection{Transport sweeps}
+For a fixed direction set, upwind DG couples an element only to its upwind neighbours. Ordering the
+elements by the flow, $A$ is block lower triangular and one block Gauss--Seidel sweep inverts it
+exactly \cite{AdamsLarsen2002}. Because $\s\cdot\n$ varies within an angular cell, the dependency
+graph may contain cycles on non-axis-parallel faces. The order is obtained by Kahn's topological
+sort; when no element is ready, the waiting element with the smallest priority
+$\bar\s_S\cdot\x_K$ ($\bar\s_S$ the mean direction of $S$) is released and its unresolved couplings
+are lagged. The sweep is then used as a preconditioner,
+\begin{equation}
+  P^{-1}=(D+L_\pi)^{-1},
+\end{equation}
+with $D$ the diagonal blocks (stored as LU factors) and $L_\pi$ the honoured couplings.
+
+\begin{algorithm}[ht]
+\caption{Sweep order with cycle breaking}\label{alg:sweep}
+\begin{algorithmic}[1]
+\State $\mathrm{indeg}(E)\gets$ number of local upwind couplings of $E$
+\State $\mathcal Q\gets\{E:\mathrm{indeg}(E)=0\}$ (min-heap by priority $\bar\s\cdot\x$), $\mathcal W\gets$ the others
+\While{not all elements ordered}
+  \If{$\mathcal Q=\emptyset$} move $\arg\min_{E\in\mathcal W}\mathrm{prio}(E)$ to $\mathcal Q$ \Comment{lag its open couplings}
+  \EndIf
+  \State pop $E$ from $\mathcal Q$, append $E$ to the order
+  \For{every downwind $E'$ of $E$} decrement $\mathrm{indeg}(E')$; if $0$, move $E'$ to $\mathcal Q$
+  \EndFor
+\EndWhile
+\end{algorithmic}
+\end{algorithm}
+
+\subsection{Pipelined parallel sweep (route C)}
+Initially, couplings to elements on other ranks were dropped (block Jacobi between ranks), and
+Krylov iterations grew with the number of ranks. The final implementation is a data-driven
+pipeline in the spirit of KBA \cite{BakerKoch1998}: an element is solved as soon as all its
+honoured upwind values, local or received, are available; values needed by other ranks are sent
+immediately in batches (16 elements, non-blocking MPI). Within a rank, elements with more rank
+crossings downstream are processed first and, at equal depth, one angular cell after the other,
+so that the interface values of a direction cone are released early. After every assembly a dry
+run that exchanges only element numbers detects inter-rank cycles and lags them, which rules out
+deadlocks. The sweep is then block Gauss--Seidel across all ranks and an exact inverse of $A$
+whenever the flow graph is acyclic, independently of the number of ranks. Flexible GMRES stores
+$z_j=P^{-1}v_j$, so every iteration costs exactly one sweep.
+
+\subsection{A coarse space for light trapped between mirrors}\label{sec:mirror}
+In a graded two-layer slab with a Fresnel interface and mirror walls, rays with tangential
+invariant between the two indices are trapped by total internal reflection and by the mirrors;
+they travel about $1/\kappa$ before absorption, and the sweep, which must lag one coupling per
+closed orbit, propagates information by only one orbit per iteration (126 iterations at level~2,
+374 at level~3). Ritz vectors of $AP^{-1}$ for the smallest Ritz values are almost exactly
+independent of the mirror coordinate. The coarse space therefore consists of functions independent
+of the coordinates along which both walls are perfect mirrors, $Q_1$ in the remaining phase-space
+coordinates on the coarsest boxes of the leaf projections. The Galerkin operator $P_c^TAP_c$ is
+assembled on rank~0 and solved there by FGMRES with a coarse block Gauss--Seidel sweep in which
+mirror images are solved together; the preconditioner applies the coarse correction first and then
+one fine sweep. The number of outer iterations becomes one at all levels (Table~\ref{tab:mirror}).
+
+\subsection{Plane-parallel problems: low-rank scattering}
+In \code{plane\_parallel\_phase.cc} the separability $p(\mu,\mu')=\sum_lA_lP_l(\mu)P_l(\mu')$ is
+used to apply scattering through the $L+1$ Legendre moments of every spatial column,
+$O(N)$ in time and memory, instead of assembling dense column blocks; the result agrees with the
+assembled matrix to $10^{-11}$.
+
+%=====================================================================
+\section{Adaptivity}\label{sec:adaptivity}
+%=====================================================================
+
+\subsection{Route A}
+\begin{itemize}[leftmargin=*]
+\item Angular refinement splits a slab into four and copies its spatial mesh; coarsening merges
+  four sibling slabs on the union (\code{create\_union\_triangulation}) of their meshes. The
+  initial angular mesh is cut at $\varphi\in\{0,\pm\pi/2,\pm\pi\}$ (and $\mu=0$ in 3D), so the upwind
+  direction of every axis-parallel face is fixed within a slab and the sweep is exact.
+\item Indicators: spatial $\eta_x(K,S)^2\approx h_K^{2+d}\int_S|\nabla_xI|^2$ by gradient recovery;
+  angular $\eta_\Omega(S)^2=\sum_e\frac{h_S}{2}\int_X\int_e[I]^2$ over the faces $e$ between
+  neighbouring slabs.
+\item Marking: candidates (each $(K,S)$ and each slab) are accepted in the order of
+  $\eta^2/\text{cost}$, with costs $(2^d-1)\cdot n_E$ for a spatial cell and $3\times$ the slab's
+  degrees of freedom for a slab, until the added degrees of freedom reach the current total.
+\end{itemize}
+
+\subsection{Route B}
+\begin{itemize}[leftmargin=*]
+\item Angular cells are encoded by fine-level Morton keys; overlaps between two trees and their
+  common refinement are found by a linear merge.
+\item Spatial refinement of $K$ copies $T(K)$ to the children (cost $(2^d-1)|T(K)|n_E$); angular
+  refinement splits one leaf of $T(K)$ (cost $3n_E$). Spatial coarsening forms the common
+  refinement of the children's trees.
+\item Indicators: $\eta_x(K)^2=\sum_Sh^{2+d}\int_S|\nabla_xI|^2$, and
+  $\eta_\Omega(K,S)^2$ = within-tree jumps $+$ an \emph{inflow angular-resolution} term
+  $h_K\int_{\partial K}\int_S(\s\cdot\n)^-(I_{\mathrm{up}}-P_SI_{\mathrm{up}})^2$, which detects a narrow
+  beam entering a coarse angular cell where it would be smeared out invisibly.
+\item Characteristic closure: when a direction range is refined in $K'$, downstream leaves that are
+  not finer in angle are refined too, layer by layer, until the predicted ratio
+  $r\,e^{-2\beta t}$ falls below the acceptance threshold.
+\end{itemize}
+
+\subsection{Route C}
+\begin{itemize}[leftmargin=*]
+\item Indicator: $\eta_E^2=\sum_{\text{faces}}\frac{h}{2}\int[I_h]^2$ over spatial \emph{and}
+  angular faces ($h$ physical size for spatial faces, angular diameter for angular faces).
+\item Marking: a global threshold found by bisection on $\log\eta^2$ such that about
+  $\gamma N/(2^D-1)$ elements are refined ($\gamma=1$: the degrees of freedom roughly double);
+  ties within round-off are all refined; then 2:1 balance across all $2D$ faces and repartitioning.
+\end{itemize}
+
+\subsection{Polynomial degrees and hp-adaptivity}\label{sec:hp}
+Elements may carry their own degrees $p_{x,E}\ge1$ and $p_{s,E}\ge0$ ($p_s=0$: piecewise constant
+in angle). Faces between elements of different degrees use the rule of the higher degree; the
+moment mesh uses $Q_{\max p_x}$ and lower degrees enter through exact embeddings. Solution
+transfer is interpolation if the new space contains the old one on a sub-cell and an $L^2$
+projection otherwise. The hp decision for a marked element:
+\begin{enumerate}[leftmargin=*]
+\item determine the dominant direction $d\in\{x,s\}$ from the direction split of the indicator
+  (spatial vs.\ angular face jumps; alternatively the energy of the highest tensor Legendre modes);
+\item raise $p_d$ if the solution is smooth in direction $d$:
+  $\sigma_d=\eta^2_{d}/E_{d}^{\mathrm{top}}<\sigma_0$ (jumps much smaller than the top modal
+  energy), and $E_p/E_{p-1}<\sigma_0$ for $p_d\ge2$; otherwise refine in $h$;
+\item unmarked elements lower $p_d$ where the top modal energy is negligible relative to
+  $\eta_E^2$ and to the threshold (no lowering in the round after raising).
+\end{enumerate}
+This follows the smoothness-estimation approach of \cite{HoustonSuli2005,MitchellMcClain2014}.
+
+%=====================================================================
+\section{The hyperforest library}\label{sec:hyperforest}
+%=====================================================================
+
+\textsf{hyperforest} is a header-only C++14/MPI library whose design follows p4est
+\cite{Burstedde2011,Isaac2012,Isaac2015}, generalized to any dimension $D$ (tested for
+$D=2,\dots,6$).
+
+\subsection{Cells and the space-filling curve}
+A cell is stored as integer anchor coordinates $\bm x\in[0,2^{30})^D$, a level $\ell\le30$ and a
+tree number. Cells are ordered tree by tree along the Morton curve \cite{Morton1966}. Instead of
+forming a $D\cdot\ell$-bit key, two anchors are compared directly: among the coordinate-wise XORs
+$x_d\oplus y_d$, the one with the most significant bit (ties broken towards the higher dimension)
+decides, using \code{a < b \&\& a < (a\^{}b)} as the comparison of most significant bits
+\cite{Chan2002}. Hence every $D$ has the full 30 levels; equal anchors are ordered by level, so an
+ancestor precedes its descendants and the descendants of a cell form a contiguous range.
+
+\subsection{Connectivity}\label{sec:connectivity}
+Only face connections are stored, which is what DG needs. Face $f=2d+s$ of tree $t$ is glued to face
+$f'$ of tree $t'$ by an affine map of integer coordinates
+\begin{equation}
+  X'_{\pi(d)} = a_dX_d+b_d,\qquad a_d\in\{\pm1\},
+\end{equation}
+a signed permutation determined by the two faces and the orientation of the tangential axes.
+Connectivities are built as bricks (optionally periodic), as tensor products $A\times B$ of a
+$D_1$- and a $D_2$-dimensional connectivity (e.g.\ a spatial mesh times an angular box, numbered
+angle-major so that partitions follow direction sectors), and from deal.II coarse meshes, where the
+transform is read off from the global vertex numbers of the two cells. The latter makes arbitrary
+quadrilateral/hexahedral meshes, including rotated and reflected neighbours, available as trees.
+
+\subsection{Forest operations}
+\begin{description}[leftmargin=*,font=\normalfont\itshape]
+\item[New / adapt.] A uniform forest is created evenly partitioned. \code{adapt} refines flagged
+  leaves and coarsens complete families of flagged siblings that are local; the first point owned by
+  every rank does not move, so the partition stays valid.
+\item[Balance.] 2:1 balance across all $2D$ faces by an incremental ripple: a leaf $c$ of level $\ell$
+  violates the condition iff one of the $2^{D-1}$ children $h$ of its same-size neighbour region on
+  the shared face is subdivided, i.e.\ iff the leaf containing the face point of $h$ has level
+  $>\ell+1$. A counting fast path (at most $2^D$ local leaves inside the region) avoids most
+  searches; after the first round only leaves next to newly refined leaves and leaves next to other
+  ranks are rechecked (10$\times$ faster than the plain ripple).
+\item[Partition.] Leaves are redistributed along the curve by cumulative (optionally weighted)
+  counts; \code{transfer\_fixed} and \code{transfer\_variable} move attached data.
+\item[Ghost layer.] A leaf is sent to every rank that owns part of the same-size region across one
+  of its faces. This yields a superset of the face-adjacent remote leaves: a remote leaf adjacent to
+  $c$ is either contained in or contains that region. \code{locate\_points} adds the remote leaves of
+  arbitrary phase-space points (used for reflections).
+\item[Face neighbours.] \code{face\_neighbors(i,f)} returns the leaf of equal or coarser level across
+  face $f$, or all finer leaves touching it (recursive descent through face children), each with the
+  reference-coordinate map and the shared face piece.
+\item[Relation.] \code{relation(old,new)} merges the two sorted leaf arrays and returns for every new
+  leaf whether it equals, refines or coarsens old leaves; it drives all data transfers.
+\end{description}
+
+\subsection{deal.II adapter}
+\code{PhaseSpace<dx,ds>} combines a deal.II coarse mesh with a brick of angular (or velocity)
+boxes, exposes the spatial and angular factor of a cell and its geometry (\code{CoarseGeometry}:
+the d-linear map of every tree). \code{make\_partitioner} returns a
+\code{Utilities::\allowbreak MPI::\allowbreak Partitioner} for \code{LinearAlgebra::\allowbreak distributed::\allowbreak Vector}, with a fixed or a
+variable number of degrees of freedom per leaf; ghost leaves are sorted by global number, so their
+values follow the owned ones in ghost order. \code{TensorDG<dx,ds>(px,ps)} provides the basis
+$Q_{p_x}\otimes Q_{p_s}$ and transfers under refinement, coarsening and change of degree.
+
+\subsection{Verification of the library}
+Every operation is checked against brute-force geometric adjacency for $D=2,\dots,5$ with periodic
+directions on 1, 3, 4 and 7 ranks (ghost completeness, number and coverage of face neighbours, the
+same face point computed from both sides, partition invariance of a checksum, data transfer). For
+deal.II meshes with rotated and reflected trees (hyper\_ball, hyper\_shell, an unstructured gmsh
+mesh with 316 rotated tree faces), the physical point of every shared face computed from both sides
+agrees to $4\cdot10^{-16}$ after random refinement. The standalone library ships an example,
+free streaming $\bm v\cdot\nabla_{\x}f+\sigma f=q$ in $X\times[-1,1]^{d}$ for $d=1,2,3$
+(2D/4D/6D phase space), which reproduces a solution in the discrete space to round-off on random
+nonconforming meshes and converges with order $1.98$ ($p=1$) and $2.98$ ($p=2$) for a smooth
+solution.
+
+%=====================================================================
+\section{Numerical experiments}\label{sec:results}
+%=====================================================================
+
+Unless stated otherwise, errors are relative $L^2$ errors of the scalar flux, timings are wall
+times on an Apple M4 Pro (8 performance + 4 efficiency cores, 24\,GB), and route~C runs use 8--10
+MPI ranks.
+
+\subsection{Corrections of the original programs}
+Table~\ref{tab:bugs} summarizes the defects that affected results.
+\begin{table}[ht]
+\centering\small
+\begin{tabular}{@{}p{3.6cm}p{5.4cm}p{5.4cm}@{}}
+\toprule
+Program & Defect & Consequence \\
+\midrule
+\code{plane\_parallel\_phase} & local scattering matrix added inside the quadrature loop & scattering scaled by $\approx2.5$; $G(z)$ off by up to $10\times$, flux of wrong sign \\
+ & quadrature of overlapping cells, under-integrated phase function, too coarse reference & non-Galerkin operator; meaningless convergence rates \\
+\code{hyper\_RTE\_space\_adaptive} & physical points used as reference coordinates & errors up to 12\% \\
+ & incremental Gauss--Seidel source iteration missed the first contribution & equilibrium test 81\% error (fixed: $2\cdot10^{-7}$) \\
+ & absolute GMRES tolerance, out-of-bounds loop & stagnation, undefined behaviour \\
+\code{axisymmetric} & 3D scattering path written for 2D & disabled with an error message \\
+\bottomrule
+\end{tabular}
+\caption{Defects found in the original programs.}\label{tab:bugs}
+\end{table}
+
+For \code{plane\_parallel\_phase} an independent discrete-ordinates solver
+(\code{tools/sn\_reference.py}) confirms the corrected solution to $10^{-4}$ (level 6) and
+$2\cdot10^{-5}$ (level 7), whereas the original code was off by factors 0.8--10. With matrix-free
+scattering and sweeps the full run with a level-10 reference (4.2M degrees of freedom) takes 5.6\,s
+on 8 threads, against 420\,s for the original code with a level-7 reference.
+
+\subsection{Exactness tests}
+Table~\ref{tab:exact} lists the tests that must hold to round-off on random nonconforming meshes
+(refinement and coarsening in space and angle, rotated tree faces, 1--4 ranks).
+\begin{table}[ht]
+\centering\small
+\begin{tabular}{@{}p{2.8cm}p{8.6cm}r@{}}
+\toprule
+Case & Exact solution / setting & max nodal error \\
+\midrule
+\code{linear} & $I=(1+\bm a\cdot\x)(1+0.1\varphi+0.2\mu)$ & $10^{-13}$--$10^{-14}$ \\
+\code{equilibrium} & $I\equiv1$, $\beta=1$, $\sigma_s=q=0.5$, iso/F2/HG; unstructured meshes; 5D with 64 moments & $10^{-11}$--$10^{-14}$ \\
+\code{mms} & graded index per material, specular/Fresnel walls, Fresnel interface; quadratic terms for $p\ge2$ & $10^{-12}$--$10^{-13}$ \\
+\code{fresnel-eq} & $I=n^2I_b$ across a Fresnel interface (breaks to 0.75 without Fresnel) & $10^{-13}$ \\
+\code{diffuse-eq}, \code{brdf-eq} & $I\equiv1$ with diffuse / BRDF walls & $10^{-12}$ \\
+\code{hp\_random} & random per-element degrees $p_x\in\{1,2\}$, $p_s\in\{0,1,2\}$ & $10^{-11}$--$10^{-14}$ \\
+\bottomrule
+\end{tabular}
+\caption{Exactness tests (39 \code{ctest} cases in the FlexRT build of \textsf{hyperforest}).}\label{tab:exact}
+\end{table}
+
+\subsection{Searchlight}
+A beam enters through $x=0$ around $y_0=0.25$, direction $\varphi_0=\pi/8$ (and $\mu_0=0.25$ in 3D),
+with $\cos^2$ profiles of half widths $0.1$ in space and $\pi/16$, $0.3$ (2D) in angle; $\beta=1$,
+$\sigma_s=0$. The exact intensity is the attenuated inflow value traced back along the ray.
+
+\paragraph{Route A.} Every fixed angular level has an error floor that spatial refinement cannot
+break (Table~\ref{tab:routeA}, Figure~\ref{fig:routeA}); space--angle adaptivity refines only the
+slabs of the beam directions (to level 6) and only their spatial meshes.
+\begin{table}[ht]
+\centering\small
+\begin{tabular}{@{}lrrr@{}}
+\toprule
+Run & final dofs & $\phi$ error & time \\
+\midrule
+space only, angular level 1 (16 slabs) & 1.7M & 79\% (stagnates) & 4.7\,s \\
+space only, level 2 (64 slabs) & 2.4M & 22\% (stagnates) & 4.4\,s \\
+space only, level 3 (256 slabs) & 8.4M & 5.2\% (stagnates) & 6.5\,s \\
+space only, level 4 (1024 slabs) & 8.4M & 0.90\% & 3.5\,s \\
+\textbf{space--angle adaptive} & \textbf{4.6M} & \textbf{0.20\%} & \textbf{2.3\,s} \\
+\bottomrule
+\end{tabular}
+\caption{Route A, 2D searchlight.}\label{tab:routeA}
+\end{table}
+On distorted and unstructured quadrilateral meshes the errors are 0.32\% (3.7M dofs) and 0.12\%
+(8.3M dofs), with up to 39 GMRES iterations per slab solve because cycles are lagged.
+
+\begin{figure}[ht]
+\centering
+\includegraphics[width=0.85\textwidth]{space_angle_searchlight.png}
+\caption{Route A, searchlight: convergence (space--angle adaptive vs.\ fixed angular levels), final
+angular mesh coloured by the number of spatial cells per slab, scalar flux, intensity in the beam
+direction.}\label{fig:routeA}
+\end{figure}
+
+\paragraph{Routes A, B and C.} Table~\ref{tab:routes} compares the three routes.
+\begin{table}[ht]
+\centering\small
+\begin{tabular}{@{}lccc@{}}
+\toprule
+ & route A & route B & route C (hyperforest) \\
+\midrule
+2D, $\approx$1--2M dofs & 6.6e-3 (0.72M), 4.2e-3 (1.8M) & 9.2e-3 (1.3M) & 1.4e-2 (1.1M) \\
+2D, $\approx$4--9M dofs & 2.0e-3 (4.6M) & 4.5e-3 (8.2M) & 6.8e-3 (4.4M), 4.0e-3 (8.9M) \\
+3D, $\approx$4--6M dofs & 4.7e-2 (6.0M) & 4.8e-2 (4.0M) & 4.6e-2 (4.3M) \\
+3D, $\approx$8--17M dofs & 2.0e-2 (16.5M) & 3.0e-2 (8.0M) & 3.4e-2 (8.7M) \\
+\bottomrule
+\end{tabular}
+\caption{Searchlight: scalar-flux error (dofs).}\label{tab:routes}
+\end{table}
+In 2D, route~A is the most efficient: its spatial meshes are independent per direction, which
+matches the structure ``beam position depends on direction''. Route~B needs 2--3 times more degrees
+of freedom because spatial refinement of a cell on the beam copies an angular tree of 70--120 cells.
+Route~C is 2--3 times less efficient than A in 2D, since isotropic refinement couples spatial and
+angular resolution, but it is the only route in which both are local in phase space
+(Figure~\ref{fig:routeC}); in 5D it is better than A up to $5\cdot10^6$ dofs and comparable beyond.
+Uniform 4D refinement needs 67M dofs for 2.8\%, two orders of magnitude more than adaptivity.
+
+\begin{figure}[ht]
+\centering
+\includegraphics[width=\textwidth]{route_B_searchlight.png}
+\caption{Route B, searchlight: convergence against route A, number of angular cells per spatial cell,
+scalar flux, and the angular trees $T(K)$ at three points.}\label{fig:routeB}
+\end{figure}
+
+\begin{figure}[ht]
+\centering
+\includegraphics[width=\textwidth]{searchlight_4d.png}
+\includegraphics[width=0.85\textwidth]{searchlight_5d.png}
+\caption{Route C. Top (4D): convergence against route A, scalar flux on the moment mesh, spatial
+factors of the elements containing the beam direction, angular factors of the elements containing a
+point $\x_0$ on the beam axis. Bottom (5D): convergence and slices through the beam.}\label{fig:routeC}
+\end{figure}
+
+\subsection{Slab with anisotropic scattering}
+The left wall emits isotropically; the top and bottom walls prescribe the plane-parallel solution,
+so the 2D solution is $I_{pp}(x,s_x)$, computed independently by a 1D discrete-ordinates solver with
+the azimuthally averaged phase function. With $\sigma_s=0.5$ and the F2 phase function:
+route~A 2.2e-3 (0.62M dofs), 1.2e-3 (1.6M); route~B 4.1e-3 (0.62M), 1.5e-3 (3.6M); route~C 2.4e-3
+(0.52M), 1.5e-3 (1.05M) on a square and 2.3e-3 (1.05M) on a distorted mesh, with 8--17 Krylov
+iterations and no outer source iteration. In 3D (route~A) the error decreases from 1.9\% to 0.21\%
+(34M dofs).
+
+\subsection{Polynomial degrees}
+Table~\ref{tab:degrees} compares global degrees at about $5\cdot10^6$ dofs (4D).
+\begin{table}[ht]
+\centering\small
+\begin{tabular}{@{}lccc@{}}
+\toprule
+$(p_x,p_s)$ & searchlight $\phi$ & box source $\phi$ & box source, circle $r=0.45$ \\
+\midrule
+(1,1) & 6.8e-3 (4.4M) & 3.1e-2 (4.4M) & 1.9e-2 (4.4M) \\
+(1,2) & 7.5e-3 (4.9M) & 3.9e-2 (4.9M) & 1.1e-2 (4.9M) \\
+(2,1) & \textbf{1.9e-3} (5.0M) & \textbf{2.3e-2} (4.6M) & \textbf{4.4e-3} (4.6M) \\
+(2,2) & \textbf{1.8e-3} (5.5M) & 3.6e-2 (5.1M) & 1.4e-2 (5.1M) \\
+\bottomrule
+\end{tabular}
+\caption{Global polynomial degrees, route C.}\label{tab:degrees}
+\end{table}
+Raising the spatial degree helps (3.5$\times$ for the searchlight); raising the angular degree does
+not at equal dofs, neither for the smooth beam nor for ray effects (Figure~\ref{fig:degrees}).
+
+\begin{figure}[ht]
+\centering
+\includegraphics[width=\textwidth]{degrees.png}
+\caption{Global degrees $(p_x,p_s)$: searchlight error; box source: scalar-flux error, error on the
+circle $r=0.45$ and excess azimuthal total variation.}\label{fig:degrees}
+\end{figure}
+
+\subsection{Ray effects: box source}\label{sec:rays}
+An isotropic source $Q=1$ on $[0.4375,0.5625]^2$ (a square column in 2D, a cube in 3D) in a purely
+absorbing medium with vacuum walls has the exact uncollided scalar flux
+\begin{equation}
+  \phi(\x)=\frac{Q}{2\pi}\int_0^{2\pi}\bigl[G(r_1)-G(r_0)\bigr]\dd\theta,\qquad
+  G(r)=\frac{1-\mathrm{Ki}_2(\beta r)}{\beta},
+\end{equation}
+where $[r_0,r_1]$ is the chord of the ray from $\x$ in direction $\theta$ through the source and
+$\mathrm{Ki}_n$ are Bickley functions \cite{BickleyNaylor1935} (in 3D a face decomposition with
+$e^{-\beta r}/(4\pi r^2)$). The exact flux was verified by three independent methods to
+$10^{-6}$--$10^{-12}$. Besides $L^2$ errors we measure, on circles of radius $r$ around the source,
+the excess azimuthal total variation $\mathrm{TV}(\phi_h)-\mathrm{TV}(\phi)$ normalized by the mean,
+which isolates the ray oscillations.
+
+\begin{table}[ht]
+\centering\small
+\begin{tabular}{@{}lrrrrr@{}}
+\toprule
+Method & dofs & $\phi$ (domain) & far field $r>0.2$ & circle $r=0.45$ & excess TV \\
+\midrule
+A, fixed level 1 ($S_N$-like) & 2.30M & 1.5e-1 & 3.8e-1 & 0.59 & 47 \\
+A, fixed level 2 & 2.22M & 5.2e-2 & 1.2e-1 & 0.21 & 30 \\
+A, fixed level 3 & 2.12M & 1.9e-2 & 2.4e-2 & 0.045 & 10 \\
+A, fixed level 4 & 2.10M & 5.2e-2 & \textbf{7.5e-3} & \textbf{0.004} & 0.5 \\
+A, adaptive & 1.40M & 3.9e-2 & 9.0e-2 & 0.155 & 20 \\
+B, fixed level 3 & 2.15M & 1.6e-2 & 1.2e-2 & 0.016 & 2.8 \\
+B, adaptive & 3.20M & 4.5e-2 & 3.3e-2 & 0.047 & 7.7 \\
+C, adaptive & 2.18M & 4.0e-2 & 1.6e-2 & 0.010 & 1.8 \\
+\bottomrule
+\end{tabular}
+\caption{Box source, $\beta=1$, about $2\cdot10^6$ dofs.}\label{tab:rays}
+\end{table}
+
+Observations (Table~\ref{tab:rays}, Figure~\ref{fig:rays}):
+\begin{enumerate}[leftmargin=*]
+\item Q1 angular DG does not smear rays into fans: every angular cell produces two rays, at its two
+  Gauss directions. For $\s$ nearly linear in $\varphi$ the eigen-directions of the Galerkin angular
+  transport matrix are the Gauss points, so Q1 angular DG behaves like $S_N$ with two ordinates per
+  cell.
+\item With fixed angular resolution, spatial refinement \emph{increases} the far-field error
+  (e.g.\ level 3: $9.8\cdot10^{-3}$ at 0.52M to $3.9\cdot10^{-2}$ at 17.8M): numerical diffusion on
+  coarse spatial meshes hides the rays, refinement sharpens them.
+\item Route A's adaptivity degenerates to uniform $S_N$ for a centred isotropic source; route B's local
+  angular trees grow with the distance from the source as required ($\sim w/r$) but converge slowly;
+  route C has the smallest far-field error of the adaptive methods but spends much of its budget near
+  the source, where only spatial resolution is needed.
+\item Local indicators cannot see the ray error: the spatial gradient indicator is uncorrelated or
+  anti-correlated with the far-field error (Spearman $\rho\approx-0.05$), and the angular jump
+  indicator peaks at the edges of rays while the error lies between them. The ray error is a
+  transported (pollution) error.
+\end{enumerate}
+
+\begin{figure}[ht]
+\centering
+\includegraphics[width=\textwidth]{fields_beta1.png}
+\includegraphics[width=0.85\textwidth]{metrics_beta1.png}
+\caption{Box source, $\beta=1$: exact and computed scalar flux and relative error at about
+$2\cdot10^6$ dofs; error measures against the number of dofs.}\label{fig:rays}
+\end{figure}
+
+\subsection{hp-adaptivity and the direction split of the error}
+Comparing per-element estimates with the exact best-approximation error in $x$ and in $s$
+(Table~\ref{tab:split}) shows that local spatial and angular errors can be told apart where they
+differ clearly, but that 45--70\% of the error lies in the element's own space: it is transported
+from upstream and invisible to any per-element direction split.
+\begin{table}[ht]
+\centering\small
+\begin{tabular}{@{}lcc@{}}
+\toprule
+ & box source, $\beta=1$ & searchlight \\
+\midrule
+share of error with spatial best-approximation dominant & 0.84--0.95 & 0.25--0.32 \\
+correct dominant direction (modal / jump split) & 0.88--0.92 / 0.86--0.92 & 0.72--0.78 / 0.79--0.85 \\
+\quad only cells with a factor $>4$ between directions & 0.94--0.98 / 0.87--0.97 & 0.78--0.88 / 0.88--0.96 \\
+pollution share (domain) & 0.44--0.47 & 0.63--0.69 \\
+\bottomrule
+\end{tabular}
+\caption{Direction split of the error, Q1$\times$Q1, h-adaptive, cycles 3--7.}\label{tab:split}
+\end{table}
+
+\begin{table}[ht]
+\centering\small
+\begin{tabular}{@{}lrcccc@{}}
+\toprule
+ & dofs & $\phi$ & far field & circle $r=0.45$ & near-field dof share \\
+\midrule
+box source: h, Q1$\times$Q1 & 4.4M & 3.0e-2 & 1.8e-2 & 1.9e-2 & 0.30 \\
+box source: h, $p_x=2$ & 4.6M & 2.2e-2 & \textbf{8.2e-3} & \textbf{4.4e-3} & 0.28 \\
+box source: hp & 5.2M & \textbf{1.8e-2} & 9.9e-3 & 8.9e-3 & 0.22 \\
+\midrule
+searchlight: h, Q1$\times$Q1 & 4.4M & 6.8e-3 & & & \\
+searchlight: h, $p_x=2$ & 5.0M & 2.1e-3 & & & \\
+searchlight: hp & 4.9M & 6.5e-3 & & & \\
+searchlight: hp, raise $p$ first & 5.2M & \textbf{2.0e-3} & & & \\
+\bottomrule
+\end{tabular}
+\caption{hp-adaptivity at about $5\cdot10^6$ dofs.}\label{tab:hp}
+\end{table}
+
+hp removes redundant near-field angular dofs (78\% of the elements end with $p_s=0$ for the box
+source; half the dofs of h-only for the same error), but no local hp criterion beats a well chosen
+uniform degree on both problems (Table~\ref{tab:hp}, Figure~\ref{fig:hp}). The decisive information
+is non-local, which motivates dual-weighted residual estimators \cite{BeckerRannacher2001,HoustonSuli2001}
+(Section~\ref{sec:outlook}).
+
+\begin{figure}[ht]
+\centering
+\includegraphics[width=\textwidth]{hp.png}
+\caption{hp-adaptivity in route C: errors for the searchlight and the box source, near-field share of
+the dofs, and the distribution of the degrees in the last cycle.}\label{fig:hp}
+\end{figure}
+
+\subsection{Optics}
+\paragraph{Exact ray tracing.} Mirror boxes and graded-index searchlights are compared with exact
+solutions obtained by backward ray tracing (with reflections, or RK4 integration of the ray equation
+with $I/n^2$ conserved). Phase-space errors decrease from 62\% to 2.1\% (bottom mirror, 2.2M dofs),
+63\% to 4.7\% (three mirrors), 75\% to 3.4\% ($n=1+y/2$) and 68\% to 3.8\% ($n=2/(1+2x)$, rays turn
+back), see Figure~\ref{fig:optics}.
+
+\paragraph{Benchmarks of Haque et al.} For the layered enclosure $n=5\sqrt{1-0.9025x^2}$ the peak
+wall flux is 14.19 at $x=0.285$ (reference MC 14.20 at $x=0.32$) for $\omega=0$ and 9.20 (9.18) for
+$\omega=0.5$; for the radial enclosure $q(1)=0.394$ (MFVM 0.39) and 0.810 (0.81). Corner values
+differ from the references because a half hemisphere sees the adjacent wall at zero distance; the
+point value is bounded by $n^2\sigma T^4/2$. For the graded slab in radiative equilibrium the
+temperatures agree with the closed form to within 1\,K away from the wall boundary layer
+(T(0.2)=1402.6 vs.\ 1403.3, T(1)=1460.0 vs.\ 1460.1). For the two-layer slab with an optically
+continuous interface the temperature jump ratio is 1.1178 (analytic 1.11803); with a Fresnel
+interface, which the reference left open, total internal reflection traps radiation in the left
+layer and halves the temperature jump.
+
+\begin{figure}[ht]
+\centering
+\includegraphics[width=\textwidth]{optics_exact.png}
+\includegraphics[width=\textwidth]{optics_enclosures.png}
+\caption{Top: errors against exact ray tracing and scalar fluxes for mirror boxes and graded-index
+searchlights. Bottom: graded-index enclosures and slabs compared with the values quoted by Haque et
+al.\ \cite{HaqueGRIN}.}\label{fig:optics}
+\end{figure}
+
+\paragraph{BRDF walls and the parabolic reflector.} For $a_b=1$ the BRDF wall coincides with the
+diffuse wall to $2\cdot10^{-8}$; white walls conserve energy to $10^{-6}$ with the normalized kernel,
+whereas the literal kernel reflects 1.8--1.95 times the incident power at $45^\circ$. For the
+parabolic reflector of \cite{WangJQSRT2023} (64-segment mirror, beam of half width $\pi/8$), the peak
+of $G$ at the focus is 2.373 (exact ray tracing 2.375) after 11 adaptive cycles (25M dofs, 107\,s on
+8 ranks).
+
+\paragraph{Trapped light.} Table~\ref{tab:mirror} shows the effect of the mirror coarse space of
+Section~\ref{sec:mirror} on the graded two-layer slab with a Fresnel interface.
+\begin{table}[ht]
+\centering\small
+\begin{tabular}{@{}rrcc@{}}
+\toprule
+level & dofs & sweep-preconditioned FGMRES & with mirror coarse space: outer (inner) \\
+\midrule
+2 & 33k & 126 it., 0.08\,s & 1 (34), 0.02\,s \\
+3 & 520k & 374 it., 3.5\,s & 1 (82), 0.50\,s \\
+4 & 8.4M & not run (13\,GB Krylov basis) & 1 (128), 9.3\,s, 6.9\,GB \\
+\bottomrule
+\end{tabular}
+\caption{Light trapped by total internal reflection and mirrors (8 ranks).}\label{tab:mirror}
+\end{table}
+
+\subsection{Parallel performance}
+Table~\ref{tab:scaling} shows strong scaling of route~C for the adaptive 4D searchlight (9 cycles,
+final mesh 4.4M dofs). Meshes and errors are identical for 1--8 ranks.
+\begin{table}[ht]
+\centering\small
+\begin{tabular}{@{}rrrrcc@{}}
+\toprule
+ranks & total & assembly & solve & iterations & solve, block-Jacobi sweep (iterations) \\
+\midrule
+1 & 7.65\,s & 3.69\,s & 0.42\,s & 1 & 0.70\,s (1) \\
+2 & 4.22\,s & 1.94\,s & 0.21\,s & 1 & 0.63\,s (2) \\
+4 & 2.35\,s & 0.99\,s & 0.13\,s & 1 & 0.57\,s (4) \\
+8 & 1.36\,s & 0.52\,s & 0.087\,s & 1 & 0.51\,s (7) \\
+\bottomrule
+\end{tabular}
+\caption{Strong scaling of route C (pipelined parallel sweep and FGMRES vs.\ the initial block-Jacobi
+sweep).}\label{tab:scaling}
+\end{table}
+The 2:1 balance takes 0.6\,s instead of 6.5\,s after the incremental algorithm. The remaining loss in
+the solve is pipeline waiting: with contiguous space-filling-curve partitions, an offline schedule
+simulation gives a makespan of about twice the largest per-rank work.
+
+%=====================================================================
+\section{Limitations and outlook}\label{sec:outlook}
+%=====================================================================
+\begin{itemize}[leftmargin=*]
+\item \textbf{Estimators.} Ray effects and most of the remaining error are pollution errors transported
+  from upstream. A dual-weighted residual estimator for a far-field quantity of interest, whose
+  adjoint is a reversed sweep, combined with \emph{local enrichment prediction} (element problems with
+  fixed upwind inflow solved with $p_x+1$, $p_s+1$ or an $h$-split) is under development.
+  Learned (AI) estimators for the $h/p_x/p_s$ decision, e.g.\ graph networks passing messages along
+  the sweep graph, are a further direction \cite{Wallwork2022}.
+\item \textbf{Ray-effect remedies.} First-collision decomposition (uncollided part on a locally refined
+  phase-space mesh, collided part with coarse angle and high $p_s$) is to be compared with quadrature
+  rotation \cite{Camminady2019}, artificial scattering \cite{Frank2020} and filtered $P_N$
+  \cite{McClarrenHauck2010}, including the Kobayashi benchmarks \cite{Kobayashi2001}.
+\item \textbf{Anisotropic refinement.} Route C refines space and angle together; anisotropic splits
+  would require explicit refinement trees or a fixed alternating split schedule.
+\item \textbf{Scalability.} The moment mesh is replicated on all ranks; a distributed moment forest with
+  reduce-scatter, matrix-free application exploiting the tensor-product structure, partitioning for
+  coarsening and large-scale runs on clusters are needed.
+\item \textbf{Geometry.} Only straight-sided (d-linear) coarse cells; curved reflectors are approximated
+  by polygons.
+\item \textbf{Software.} Adapters for further finite-element libraries (MFEM, DOLFINx, Gridap.jl via a C
+  API, PETSc DMForest) are planned for \textsf{hyperforest}.
+\end{itemize}
+
+\appendix
+%=====================================================================
+\section{Reproducibility}\label{app:repro}
+%=====================================================================
+\begin{itemize}[leftmargin=*]
+\item Repositories: FlexRT (application, branch \code{hyperforest}, synchronized to \code{main}) and
+  \textsf{hyperforest} (library). deal.II 9.5.2 with MPI, TBB, METIS and LAPACK.
+\item Build and tests: \code{cmake -G Ninja -DCMAKE\_BUILD\_TYPE=Release ..; ninja; ctest}
+  (39 tests for the FlexRT build of \textsf{hyperforest}, 12 for the standalone library).
+\item Typical runs:
+{\small
+\begin{verbatim}
+mpirun -np 8 ./rte_phase_space cycles=10 level=2 max_level=9      # 4D searchlight
+mpirun -np 8 ./rte_phase_space case=source beta=1 cycles=10 level=2 # box source
+mpirun -np 8 ./rte_phase_space case=grin-slab2 mesh=layers:2 \
+                               coarse=mirror uniform=1               # trapped light
+./hyper_RTE_space_angle_adaptive space-angle cycles=8                # route A
+\end{verbatim}}
+\item Result tables, figures and Chinese write-ups: \code{runs/*/README.md},
+  \code{hyperforest/README.md}, \code{CHANGES.md}.
+\end{itemize}
+
+\section*{Note on the preparation of this report}
+Large parts of the code and of this report were produced with the assistance of an AI coding
+assistant (Claude, Anthropic) under the author's direction. All reported results come from runs of
+the code and were checked against exact or independent reference solutions; references marked
+for verification in the bibliography file must be checked before publication.
+\todo{Edit this note according to the policy of the target journal.}
+
+\bibliographystyle{unsrtnat}
+\bibliography{references}
+
+\end{document}
