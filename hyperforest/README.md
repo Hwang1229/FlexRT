@@ -18,15 +18,18 @@ hyperforest 是一个 header-only 的 C++17 / MPI 库，用来在 **D > 3 维**�
 include/hyperforest/
   cell.h           D 维单元：整数锚点 + level + tree，Morton 比较（异或取最高位技巧，任意 D 都有 30 层）
   connectivity.h   树之间的面连接：轴的置换+翻转；brick(n, periodic)、product(A, B)
-  forest.h         分布式线性森林（只依赖 MPI）
+  forest.h         分布式线性森林（只依赖 MPI）；transfer_fixed / transfer_variable（定长 / 变长数据迁移）
   dealii.h         deal.II 接口：粗网格→连接关系、d-线性几何、PhaseSpace<dx,ds>、
-                   make_partitioner、TensorDG<dx,ds>（FE_DGQ⊗FE_DGQ + 加密/粗化时的解迁移）
+                   make_partitioner（每叶子定长或变长 dof）、TensorDG<dx,ds>（FE_DGQ⊗FE_DGQ，阶数 ≥ 0，
+                   加密/粗化时的解迁移）、transfer_hp（不同阶之间的迁移）、Legendre 模态变换
 tests/test_forest.cc   核心算法 vs 暴力几何判定（D = 2..5，含周期，1/3/4/7 个进程）
-tests/test_dealii.cc   旋转/反射的树面（hyper_ball、hyper_shell、gmsh）、相空间乘积、分布式向量 ghost、FE_DGQ 一致性
+tests/test_dealii.cc   旋转/反射的树面（hyper_ball、hyper_shell、gmsh）、相空间乘积、分布式向量 ghost、FE_DGQ 一致性、
+                       hp：p=0、Legendre 变换、transfer_hp、变长 dof 的 ghost 和迁移
 examples/rte_phase_space.cc   4D/5D 相空间 DG 辐射输运（各向同性 2^D 加密，MPI）
 examples/rte_optics.h         梯度折射率、镜面/Fresnel/漫反射壁、Fresnel 界面、精确解（光线追踪）
 examples/rte_brdf.h           方向漫反射壁（Phong BRDF）
 tools/plot_phase_space.py     作图
+tools/plot_hp.py, plot_split.py, hp_table.py, analyze_split.py   hp 比较和方向分解诊断（第 4 节）
 ```
 
 ## 1. 和 p4est 的对应关系
@@ -38,7 +41,7 @@ tools/plot_phase_space.py     作图
 | `p4est_new` | `Forest<D>(comm, conn, level)` | 均匀初始网格，均匀分区 |
 | `p4est_refine/coarsen` | `adapt(flags)` | +1 加密、−1 粗化（2^D 个兄弟全在本进程且都标记才会粗化） |
 | `p4est_balance(FACE)` | `balance()` | 跨所有 2D 个面的 2:1 平衡（ripple，增量式） |
-| `p4est_partition` | `partition(weights)` | 可加权；`transfer_fixed()` 迁移单元数据 |
+| `p4est_partition` | `partition(weights)` | 可加权；`transfer_fixed()` / `transfer_variable()` 迁移单元数据（每叶子定长 / 变长） |
 | `p4est_ghost_new(FACE)` | `build_ghost_layer()`、`exchange_ghost_data()` | 面 ghost |
 | `p4est_iterate` 的面回调 | `face_neighbors(i, f)` | 返回面另一侧的叶子（同级/粗一级/全部细叶子），以及参考坐标仿射映射和公共面片 `[lo,hi]` |
 | `p4est_search_partition` + 扩展 ghost | `locate_points(points)` | 任意相空间点所在的叶子（可在任意进程上），并加入 ghost 层；用于反射/折射这类非面邻居的耦合 |
@@ -85,13 +88,15 @@ cd hyperforest && mkdir -p build-release && cd build-release
 cmake -G Ninja -DCMAKE_BUILD_TYPE=Release .. && ninja && ctest
 ```
 
-29 个测试全部通过（第 5 节的光学测试 13 个，`degree_*` 是高阶多项式的 8 个）：
+39 个测试全部通过（第 5 节的光学测试 13 个，`degree_*` 是高阶多项式的 8 个，`hp_*` 是逐单元阶数的 10 个）：
 
 | 测试 | 内容 |
 |---|---|
 | `forest_np{1,3,4}` | 覆盖 D=2,3,4,5，含周期方向。所有结果都和"按坐标暴力判断相邻"逐项比对：<br>• 随机加密、2:1 平衡、加权分区和 `transfer_fixed`、粗化<br>• `relation`<br>• ghost 层：期望的 ghost 一个不少<br>• `face_neighbors`：数目、面片覆盖面积为 1、两侧算出的面上点一致<br>• `exchange_ghost_data` |
-| `dealii_np{1,4}` | • 树面连接：hyper_ball<2>（8 个旋转面）、gmsh square_with_hole（316 个）、hyper_ball<3> 和 hyper_shell<3>（各 24 个）。加密后，从两侧单元的几何映射算出的面上物理点差 ≤ 4e-16<br>• 相空间 X×S，角度优先和空间优先两种编号<br>• `make_partitioner` 的 ghost 值<br>• `TensorLagrange` 和 `FE_DGQ` p=1..3 逐点一致<br>• `TensorDG` 迁移误差 1e-13 |
+| `dealii_np{1,4}` | • 树面连接：hyper_ball<2>（8 个旋转面）、gmsh square_with_hole（316 个）、hyper_ball<3> 和 hyper_shell<3>（各 24 个）。加密后，从两侧单元的几何映射算出的面上物理点差 ≤ 4e-16<br>• 相空间 X×S，角度优先和空间优先两种编号<br>• `make_partitioner` 的 ghost 值<br>• `TensorLagrange` 和 `FE_DGQ` p=0..3 逐点一致；Legendre 变换满足 Parseval<br>• `TensorDG` 迁移误差 1e-13；`transfer_hp`（混合阶的子单元、粗化、降阶）7e-15<br>• 变长 dof：`make_partitioner(forest, n_i, layout)` 的 ghost 值、加权分区后 `transfer_variable` 的数据 |
 | `degree_*` | 空间、角度用不同阶数（`px=`、`ps=`）时的精确性，节点误差 1e-12 到 1e-14：<br>• `mms`（梯度折射率 + 镜面/Fresnel 墙 + 界面）加上角度二次项 0.05φ²+0.1μ²+0.03\|φ\|μ（ps≥2）和空间二次项 0.1x²+0.05y²（px≥2）；2D 的 p12、p22，3D 的 p12<br>• `equilibrium`、`fresnel-eq`、`diffuse-eq`、`brdf-eq` 的 p12，3D `diffuse-eq` 的 p21 |
+| `hp_random_*` | 逐单元随机阶数（px ∈ {1,2}，ps ∈ {ps_min..2}，每轮重抽 30%）+ 随机 h 加密/粗化：`linear`、`mms`（2D、3D）在 ps ≥ 1 下，`equilibrium`（square_with_hole；5D f2）、`diffuse-eq`、`fresnel-eq`、`brdf-eq` 含 ps = 0；节点误差 1e-11 到 1e-14，每次加密后 h/p 迁移也必须精确 |
+| `hp_adaptive_*` | hp 自适应循环（`hp=1`）在 3、4 进程上跑通（盒源、探照灯） |
 | `rte_*` | 相空间 DG 求解器的精确性：网格在随机加密、粗化后是非协调的（空间和角度方向都有悬挂面），也有带旋转的树面。用 FGMRES tol=1e-14 求解，节点误差为 1e-11 到 1e-14：<br>• `linear`：I = (1+a·x)(1+0.1φ+0.2μ)，落在离散空间里<br>• `equilibrium`：I ≡ 1，测试网格 square、distorted:0.25、square_with_hole.msh、square_unstructured.msh<br>• 5D：f2 相函数、64 个矩量、全球面 |
 
 ## 4. 例子：相空间 DG（各向同性 2^D 加密，"路线 C"）
@@ -100,6 +105,7 @@ cmake -G Ninja -DCMAKE_BUILD_TYPE=Release .. && ninja && ctest
 
 **离散：**
 - 超单元 K×S 用 Q_px(x)⊗Q_ps(φ,μ)，空间、角度的阶数分别由 `px=`、`ps=` 设置（默认 1、1：2D 空间 16 个 dof，3D 空间 32 个）。用法和结果见下面的"多项式阶数"一节。
+- 阶数也可以逐单元不同（px_K ≥ 1，ps_K ≥ 0），由 hp 自适应（`hp=1`）选择，见"逐单元阶数与 hp 自适应"一节。
 - upwind DG 取 strong form：每个单元只积分自己的入流面，所以每一行都能独立组装。
 - 对角块存 LU，非对角块只存面 dof。
 
@@ -177,7 +183,7 @@ mpirun -np 3 ./rte_phase_space mode=equilibrium mesh=<gmsh>.msh             # �
 mpirun -np 8 ./rte_phase_space px=1 ps=2 cycles=8 level=2 max_level=9    # 空间 Q1，角度 Q2
 ```
 
-- **库这一层本来就支持**：`TensorDG<dx,ds>(px, ps)`，基函数和 `FE_DGQ` 一致（Gauss–Lobatto 节点）。限制：空间各轴同阶、角度各轴同阶（φ 和 μ 不能不同）；每个单元的自由度 (px+1)^dx (ps+1)² ≤ 1024。
+- **库这一层本来就支持**：`TensorDG<dx,ds>(px, ps)`，基函数和 `FE_DGQ` 一致（Gauss–Lobatto 节点）。限制：空间各轴同阶、角度各轴同阶（φ 和 μ 不能不同）；每个单元的自由度 (px+1)^dx (ps+1)² ≤ 1024。本节是全局统一阶数；逐单元不同的阶数见下一节。
 - **例子里改动的地方**：
   - 求积点数随阶数变：空间 px+1 个，角度 ps+2 个（Q1×Q1 时仍是原来的 2 和 3，所以 Q1 的结果逐位不变）。所有"必须和矩阵用同一套规则"的地方（边界入流数据、漫反射/BRDF 墙的入射权重、反射耦合点）一起改。
   - 角度矩量 ∫R_lm ψ_j 的 (φ, θ) Gauss 规则加了 2(ps−1) 个点。ψ_j 是 μ = cos θ 的 ps 次多项式，原来按相函数阶数取的 4 个点对各向同性 + Q2 不够，I ≡ 1 的离散残差会有 2e-12，在近乎封闭的漫反射空腔里放大到解的 1e-9 误差。
@@ -196,6 +202,122 @@ mpirun -np 8 ./rte_phase_space px=1 ps=2 cycles=8 level=2 max_level=9    # 空�
 - **探照灯：空间升到 2 阶有效（同样自由度误差小约 3.5 倍），角度升到 2 阶没有收益。** 误差主要来自光束边缘的空间分辨率；角度 Q2 让每个单元的自由度变成 2.25 倍，而光束在角度上是光滑的 cos² 包络，Q1 加上局部加密已经够用。
 - **盒源（射线效应）：角度 Q2 没有明显减轻射线效应。** 圆上的误差随加密不单调（[射线效应基准](../runs/ray_effect/README.md)里分析过：固定角度分辨率下加密空间会把射线"磨尖"），四种组合在 500 万自由度时都在 0.4%–2% 之间，p21 最好。之前的发现"Q1 角度 DG ≈ 每个角度单元 2 个 Gauss 方向的 S_N"推到 Q2 是"每单元约 3 个方向"，但每个方向的代价也变大了，在相同自由度下并不占优。
 - 结论：路线 C 里优先提高**空间**阶数；角度阶数留给角度上光滑、但空间上不需要很细的问题（例如强散射、接近扩散的区域）。
+
+### 逐单元阶数与 hp 自适应（`hp=1`、`degrees=random`）
+
+各向同性 2^D 加密只能同时分空间和角度，各向异性的分辨率只能靠每个单元自己的阶数 (px_K, ps_K) 来给。
+
+```bash
+mpirun -np 8 ./rte_phase_space case=source hp=1 cycles=16 level=2 max_level=9         # hp（默认判据）
+mpirun -np 8 ./rte_phase_space hp=1 hp_smooth=1e9 cycles=12 level=2 max_level=9      # “先升阶”变体
+mpirun -np 8 ./rte_phase_space case=source split_out=1 cycles=8 level=2 max_level=9   # 方向分解诊断
+mpirun -np 3 ./rte_phase_space mode=linear degrees=random ps_min=1 mesh=distorted:0.25 cycles=3 level=1 tol=1e-14
+cd runs/hp && ./run_all.sh        # 下面的全部比较（8 进程，约 5 分钟）
+python3 tools/plot_hp.py runs/hp ../runs/ray_effect/exact/phi_exact_2d_beta1.csv runs/hp/hp.png
+python3 tools/plot_split.py runs/hp/split runs/hp/split.png
+```
+
+**实现**
+- 每个单元有自己的空间阶 px_K ∈ [1, 8] 和角度阶 ps_K ∈ [0, 7]。ps = 0 是角度上的分片常数（一个节点在 0.5，和 `FE_DGQ(0)` 一致）。
+- 不加 `hp=1` / `degrees=random` 时，所有单元都取 `px=`、`ps=`，结果和以前逐位相同：14 个回归算例（探照灯 4D/5D、盒源、slab、漫反射/BRDF、镜面盒、grin-slab2 粗空间、p22、p21 等，1–4 进程）的表格和输出文件逐项比对。例外是梯度折射率算例，因为同时修了一个 bug（见本节最后）。
+- 库里新增的部分：
+  - `make_partitioner(forest, n_i, layout)`：每个叶子 n_i 个 dof。进程偏移用 `MPI_Exscan`；ghost 叶子的首 dof 和个数用 `exchange_ghost_data` 交换；本地和 ghost 的偏移放在 `DofLayout` 里。
+  - `transfer_variable`（`forest.h`）：分区时迁移每个叶子长度不同的数据。
+  - `transfer_hp`：不同阶之间的迁移。新叶子在某个旧叶子里、而且新空间包含旧空间时用插值（精确）；其他情况（粗化、降阶）用参考坐标里的 L2 投影。全部同阶时就是原来的 `TensorDG::transfer`。
+  - `TensorLagrange(0)`；`legendre_transform()`：节点基到正交 Legendre 基的一维变换，按轴作用于张量积。
+- 例子里的改动：
+  - 对角块 LU 和面上的非对角块大小随单元变，面 dof 按各自的阶取。
+  - 两侧阶数不同的面用高阶一侧的求积：空间 max(px)+1 点，角度 max(ps)+2 点。反射/折射耦合的目标单元事先不知道，统一用全局最高阶。
+  - 角度数据按（角度单元，ps）存。
+  - 矩量网格用 Q_{max px}。低阶单元通过嵌入矩阵进入（Q_px 基函数在 Q_mpx 节点上的值）。空间是嵌套的，所以散射仍是精确的。漫反射壁和 BRDF 壁的面迹也这样处理。
+  - 变阶时分区权重取 n_K²（单元求解的代价）。
+  - `coarse=mirror` 仍要求所有单元同阶。
+  - sweep 结构不变，只是消息里每个单元的值个数按它的阶。
+- **精确性测试**（`hp_random_*`，8 个）：`degrees=random` 给每个单元随机的 px ∈ {1, 2}、ps ∈ {ps_min, …, 2}，每轮再给 30% 的单元重抽阶数，同时随机做 h 加密和粗化。
+  - ps ≥ 1：`linear`（distorted:0.25）、`mms`（2D 和 3D，梯度折射率 + 反射/Fresnel 墙 + 界面）。
+  - 含 ps = 0：`equilibrium`（square_with_hole；5D f2 散射，64 个矩量）、`diffuse-eq`、`fresnel-eq`、`brdf-eq`。
+  - 节点误差都在 10⁻¹¹–10⁻¹⁴。每次加密后还检查迁移后的解（h 和 p 迁移）是否仍精确：误差 ≤ 4·10⁻¹²，超过 10⁻⁹ 就报错。
+  - `hp_adaptive_*`：hp 自适应循环（h/p 加密、p 降阶、迁移、加权分区）在 3、4 进程上跑通。
+
+**能不能把空间误差和角度误差分开？**（`split_out=1`，每轮输出 `split-<tag>-cycle<k>.csv`，一行一个单元）
+
+每个单元上比较两种估计的方向分解和"真"的分解：
+- **模态分解**：u_h 的张量 Legendre 系数里，空间（角度）最高阶模态的能量，即 ‖u_h − Π u_h‖²，Π 是空间（角度）降一阶的投影。
+- **跳量分解**：η² 里空间面和角度面的部分。
+- **真分解**：精确解 I 在单元上超出 px（ps）的模态能量，也就是单元空间在 x（s）方向的局部最佳逼近误差。I 在 m^4 个 Gauss 点上取样，用离散正交 Legendre 变换得到。
+- 另外记录误差里落在单元自身空间中的部分。这部分不是局部逼近误差，而是从上游输运来的（迎风耗散、角度 Galerkin 的射线效应），下面叫"污染"。
+
+Q1×Q1、h 自适应，第 3–7 轮（10⁵–2·10⁶ dofs）；统计只取占 99% 误差的单元。数据 `runs/hp/split/summary-*.txt`，图 `runs/hp/split.png`：
+
+| | 盒源 β=1 | 探照灯 |
+|---|---|---|
+| 真分解：空间主导的误差份额 | 0.84–0.95 | 0.25–0.32 |
+| 选对主导方向（按误差加权）：模态 / 跳量 | 0.88–0.92 / 0.86–0.92 | 0.72–0.78 / 0.79–0.85 |
+| 　对照：总猜多数方向 | 0.84–0.95 | 0.68–0.75 |
+| 只看真分解相差 4 倍以上的单元（约一半误差）：模态 / 跳量 | 0.94–0.98 / 0.87–0.97 | 0.78–0.88 / 0.88–0.96 |
+| 量级的秩相关 ρ(估计, 真)，模态：空间 / 角度 | 0.60–0.81 / 0.82–0.89 | 0.45–0.77 / 0.40–0.76 |
+| 污染份额：全域（远场 r > 0.2） | 0.44–0.47（0.50–0.54） | 0.63–0.69 |
+| 角度 / 空间最佳逼近误差：r < 0.1 / 0.1–0.2 / r > 0.2 | 0.14–0.56 / 0.08–0.11 / 0.46–0.54 | — |
+
+- **局部逼近误差能分开，但只在分解明显的地方。** 真分解相差 4 倍以上的单元（约一半误差），两种估计 87–98% 选对。分解不明显的单元估计也分不清：在盒源上，"总猜空间"几乎和估计一样好。
+- **两种分解相当。** 盒源上模态分解略好，探照灯上跳量分解好：模态分解比较的是不同方向的模态"含量"，跳量直接对应误差。hp 默认用跳量分解；用模态分解的 hp 在两个问题上都略差（`runs/hp/extra/modal`）。
+- **更大的限制是污染误差：** 45–70% 的误差落在单元自身空间里，任何逐单元的方向分解都看不见它。盒源远场一半以上的误差是这种，射线效应就在其中。
+- **盒源近场的角度确实分得过细**：r < 0.1 处角度最佳逼近误差只有空间的 14–56%，0.1 < r < 0.2 处只有 8–11%（远场约一半）。这正是射线效应基准里"近场占大量自由度"的原因：浪费的主要是角度。
+  - 按单元空间中心统计，第 8 轮（4.4M dofs）r < 0.1 的单元占 30% 的自由度。射线效应基准里的 47% 用的是另一种计法（网格点上角度单元数 / 最细 h² 的密度），偏高。
+
+**hp 判据**（`refine()`；标记仍按 η²，每轮约 growth·N/(2^D−1) 个单元）
+- 被标记的单元选误差主导的方向 d（默认跳量分解，`hp_split=modal` 可换）。
+- 在 d 方向光滑才升阶，否则做 h 加密：
+  - 光滑的判据是 σ_d = （η² 在 d 方向的面部分）/（d 方向最高阶模态能量）< `hp_smooth`（默认 0.5）。光滑解的跳量和截断误差同阶，远小于最高阶模态；在折点、间断处两者同阶。
+  - p_d ≥ 2 时还要求模态能量衰减：E_p / E_{p−1} < `hp_smooth`。
+  - ps = 0 时角度主导就直接升到 1（不测光滑性）。
+  - 已到 `px_max`、`ps_max`（默认 2、2）时做 h 加密；到 `max_level` 时改为升阶。
+- 未被标记的单元：某方向最高阶模态的能量（即降一阶增加的误差）同时小于 γ·η²_K 和 γ·阈值，或小于 γ²·阈值时，该方向降一阶（γ = `hp_coarsen`，默认 0.05；ps 最低到 `ps_min`，默认 0）。
+  - 上一轮刚升过阶的方向这一轮不降。没有这条时，px 会在 1、2 之间来回振荡。
+- 这些参数是在 Q1 诊断数据上定的。被标记单元的 σ 中位数：探照灯 σ_x 0.2–0.6、σ_s 0.2–1.5（光滑）；盒源 σ_x 1.3–7.9（各区域都是），σ_s 0.07–1.7。盒源处处有空间折点：经过源角点的射线贯穿整个区域。
+- `hp_smooth=1e9` 是"先升阶"变体：总是先升阶，到最高阶后才 h 加密。
+
+**同样自由度下的比较**（4D，8 进程；图 `runs/hp/hp.png`；`runs/hp/run_all.sh`）
+
+探照灯（φ：每个矩量网格叶子用 4×4 个子单元积分，`phi_err_fine` 列；I：相空间 L2）：
+
+| | dofs | φ 误差 | I 误差 | 累计时间 |
+|---|---:|---:|---:|---:|
+| h，Q1×Q1 | 4.4M | 6.8e-3 | 1.6e-2 | 1.8 s |
+| h，px=2 ps=1 | 5.0M | 2.1e-3 | 1.8e-2 | 2.2 s |
+| hp | 4.9M | 6.5e-3 | 3.9e-2 | 5.1 s |
+| hp，先升阶 | 5.2M | 2.0e-3 | 1.2e-2 | 6.5 s |
+
+盒源 β = 1（256² 网格上的相对 l2 误差；圆 r = 0.45 来自 `ray_effect_*.csv`；近场 = 单元空间中心在 r < 0.1 的自由度份额）：
+
+| | dofs | φ（全域） | 远场 r > 0.2 | 圆 r = 0.45 | 圆上多余 TV | 近场份额 | 累计时间 |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| h，Q1×Q1 | 4.4M | 3.0e-2 | 1.8e-2 | 1.9e-2 | 4.0 | 0.30 | 2.4 s |
+| h，px=2 ps=1 | 4.6M | 2.2e-2 | **8.2e-3** | **4.4e-3** | 0.9 | 0.28 | 2.7 s |
+| hp | 5.2M | **1.8e-2** | 9.9e-3 | 8.9e-3 | 2.5 | 0.22 | 6.4 s |
+| hp | 7.2M | 1.4e-2 | 7.4e-3 | 6.2e-3 | 1.8 | 0.26 | 8.7 s |
+| hp，先升阶（停滞） | 1.3M | 4.4e-2 | 2.0e-2 | 1.3e-2 | 2.5 | 0.25 | 4.5 s |
+
+- **盒源：hp 在这个问题上就是"h 加密 + 大量降低角度阶"。**
+  - 最后一轮 78% 的单元 ps = 0，21% ps = 1，空间升阶的不到 2%（σ_x 判定处处不光滑）。
+  - 同样误差下自由度大约是 h-only 的一半：1.08M 时 φ 3.9e-2、远场 1.6e-2，h-only 要 2.2M 才到这个水平。近场份额从 0.26–0.30 降到 0.14–0.26。
+  - 但远场和圆上的射线效应指标仍不如均匀 px=2（同自由度差 1.2–2 倍）。降角度阶省下的自由度主要换成了空间 h 加密；而远场误差一半以上是局部指示子看不见的污染误差。
+- **探照灯：默认 hp 没有收益**（φ 和 h-only 相当，I 更差）。
+  - 局部指示子认为角度主导（真分解也是：70% 的局部逼近误差在角度），于是升 ps 或做 h，而且大量降 ps。
+  - 但 63–69% 的误差是污染误差，主要来自空间迎风耗散，空间升阶减得最快。均匀 px=2 好 3 倍，就是这个原因。
+- **"先升阶"变体正好相反**：探照灯上和均匀 px=2 一样好（I 误差还更小），盒源上源附近一直停在粗网格（px=2 不能解决源边缘的折点），自由度几乎不再增长。
+- 结论：
+  - 逐单元的方向分解能可靠地找出角度被过度分辨的地方（ps → 0），这部分是实打实的收益。
+  - 但在输运问题里，"该在哪个方向加分辨率"主要由输运来的误差决定，局部的模态或跳量判据看不到。所以没有一个 hp 判据在两个问题上都赢过合适的统一阶数。
+  - 要再进一步，判据需要非局部的信息，例如对偶加权（目标泛函的伴随，沿特征线反向输运），或者对远场的射线效应单独估计。
+- 其他变体（`runs/hp/extra`）：`ps_max=1` 和默认几乎一样（ps = 2 很少用到）；`hp_split=modal` 在两个问题上都略差。
+- 时间：hp 每轮的自由度只增长 1.4–1.6 倍（标记的单元一部分改成便宜的 p 加密，再加上降阶），所以到同样自由度需要更多轮，累计时间是 h-only 的 2–3 倍。每轮的开销和 h-only 相近：模态分解在 `estimate()` 里，代价可以忽略。
+
+**同时修复的 bug（梯度折射率的角度面）**
+- 现象：角度面另一侧是更细的邻居时，面积分的空间求积点没有限制在那个邻居所对的子块上，而是取遍整个 K。于是面质量项算重了 2^dx 倍，邻居的基函数在它的单元外被外推。
+- 为什么 mms 测试没发现：精确解是全局多项式，外推后仍然精确，所以测不出来。
+- 修复后用不依赖求解器的精确解检验（2.2M dofs，`runs/hp/grin_fix`）：`grin-searchlight` 的相空间误差从 5.0% 降到 3.4%，`grin-searchlight-x` 从 4.3% 降到 3.8%。
+- 只影响有悬挂角度面的梯度折射率运行，也就是自适应运行。第 5 节与 Haque 等的基准比较都是均匀加密（`uniform=1`），不受影响。
 
 ### MPI 强扩展（4D 自适应 9 轮，最终 4.4M dofs）
 
@@ -300,8 +422,8 @@ mpirun -np 8 ./rte_phase_space px=1 ps=2 cycles=8 level=2 max_level=9    # 空�
 |---|---|---|
 | `mirror-box walls=2:s1` | 反向光线追踪，经过镜面反射 | 62% → 2.1%（2.2M dofs），每轮 1 次迭代 |
 | `mirror-box walls=1:s1,2:s1,3:s1` | 同上，3 面镜子 | 63% → 4.7%（2.4M），4–5 次迭代 |
-| `grin-searchlight`（n = 1 + y/2） | 沿弯曲光线做 RK4：x' = s，s' = g − (g·s)s，I/n² 守恒 | 75% → 5.0%（2.2M） |
-| `grin-searchlight-x`（n = 2/(1+2x)，光线回折） | 同上，梯度沿 x | 68% → 4.3%（2.1M） |
+| `grin-searchlight`（n = 1 + y/2） | 沿弯曲光线做 RK4：x' = s，s' = g − (g·s)s，I/n² 守恒 | 75% → 3.4%（2.2M）；修复角度面 bug 前 5.0% |
+| `grin-searchlight-x`（n = 2/(1+2x)，光线回折） | 同上，梯度沿 x | 68% → 3.8%（2.1M）；修复前 4.3% |
 | 5D `mirror-box walls=2:s1` | 同上 | 86% → 17%（0.93M） |
 
 ### 与 Haque 等的基准比较（图：`runs/optics/optics_enclosures.png`）
@@ -485,7 +607,7 @@ python3 tools/plot_optics.py runs runs/optics/optics          # 加 brdf：只�
 
 ## 6. 局限和下一步
 
-1. **只有各向同性 2^D 加密**（按当时的选择）。各向异性（只分空间或只分角度）没有统一的 SFC 顺序让兄弟单元连续存放，需要显式加密树，或者固定的交替分裂规则（x、s、x、s…）。
+1. **只有各向同性 2^D 加密**（按当时的选择）。各向异性（只分空间或只分角度）没有统一的 SFC 顺序让兄弟单元连续存放，需要显式加密树，或者固定的交替分裂规则（x、s、x、s…）。逐单元阶数（第 4 节）能部分补偿：角度分得过细的地方把 ps 降到 0（这些单元的自由度少 4 倍），但不能只加细角度或只加细空间。
 2. **sweep 的流水线效率受 Morton 分区限制。** 跨进程的 sweep 已经是精确的，迭代数不随进程数变。但每个进程拥有 SFC 上连续的一段，在空间上比较集中，下游进程只能等上游的值：8 进程时最慢的进程约有一半 sweep 时间在等。
    - 把 8 进程第 8 轮的依赖图导出来做离线调度模拟：完工时间约为单进程最大工作量的 2 倍。按 s·x 波前的顺序是 2.6 倍，所以现在的优先级（先算下游还要经过更多进程的单元，再逐个角度单元）已经是连续分区下试过的最好的。
    - 把 SFC 切成 8P 段循环分给 P 个进程，模拟能降到 1.1 倍。但 `Forest` 要求每个进程拥有一段连续区间（owner 查找、数据迁移都依赖 `global_first_cell`）。
@@ -509,4 +631,8 @@ python3 tools/plot_optics.py runs runs/optics/optics          # 加 brdf：只�
      - 只处理两面平行镜子造成的困光。
      - 粗问题在 rank 0 上串行求解，内层迭代数随角度分辨率缓慢增长。可以在粗层上把全反射环也做精确：先计算从截断面回到截断面的映射，它在角度上是局部的。
      - 没有镜面对称的困光还没有办法。
-
+10. **hp（逐单元阶数）：**
+    - 判据只用局部信息（跳量、模态衰减）。45–70% 的误差是从上游输运来的污染误差，局部判据看不到，所以探照灯上默认 hp 不如均匀 px=2，"先升阶"变体在盒源上又会停滞。下一步可以用对偶加权（伴随问题沿特征线反向输运）来判断该加哪个方向的分辨率。
+    - 反射/折射耦合点的求积统一用全局最高阶（目标单元事先不知道），所以有高阶单元时所有反射面都更贵。
+    - `coarse=mirror` 还要求所有单元同阶。
+    - φ 和 μ 共用一个角度阶，空间各轴共用一个空间阶。

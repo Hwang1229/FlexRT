@@ -1,0 +1,82 @@
+2D space x 2D angle on hyperforest<4>: 4 trees (1 spatial x 4 angular), 8 MPI ranks, case solve/source, sigma_s = 0, 1 moments
+cycle   elements        dofs  maxlev  balance  GMRES  lagged  moment-nodes   phi_L2_rel     I_L2_rel  max_nodal_err   time[s]
+    0       1024       16384       2        -      1       0            21    3.358e-01    5.940e-01      0.000e+00   0.03337
+  ray effects (circles around the source):  r=0.15: l2 0.512, TV 1.81 (exact 0.103)  r=0.3: l2 0.354, TV 13.1 (exact 0.00739)  r=0.45: l2 0.232, TV 11 (exact 0.00173)
+      degrees (px,ps: elements):  11: 100%;  near field r < 0.1: 0% of the dofs
+      hp: 64 h-refined, 0 px+1, 0 ps+1, 0 px-1, 744 ps-1
+    1       1984       22816       3        -      1       0            69    2.130e-01    5.419e-01      0.000e+00    0.1521
+  ray effects (circles around the source):  r=0.15: l2 0.331, TV 2.51 (exact 0.103)  r=0.3: l2 0.22, TV 8.85 (exact 0.00739)  r=0.45: l2 0.186, TV 9.03 (exact 0.00173)
+      degrees (px,ps: elements):  10: 37.5%  11: 62.5%;  near field r < 0.1: 15.71% of the dofs
+      hp: 128 h-refined, 0 px+1, 0 ps+1, 0 px-1, 872 ps-1
+    2       3904       28672       3        -      1       0            69    1.282e-01    4.987e-01      0.000e+00    0.2759
+  ray effects (circles around the source):  r=0.15: l2 0.21, TV 4.42 (exact 0.103)  r=0.3: l2 0.104, TV 5.5 (exact 0.00739)  r=0.45: l2 0.0716, TV 4.23 (exact 0.00173)
+      degrees (px,ps: elements):  10: 72.13%  11: 27.87%;  near field r < 0.1: 10.71% of the dofs
+      hp: 200 h-refined, 0 px+1, 56 ps+1, 0 px-1, 664 ps-1
+    3       6904       49216       4        -      1       0           133    1.169e-01    4.341e-01      0.000e+00    0.3989
+  ray effects (circles around the source):  r=0.15: l2 0.143, TV 4.63 (exact 0.103)  r=0.3: l2 0.139, TV 7.22 (exact 0.00739)  r=0.45: l2 0.0744, TV 5.07 (exact 0.00173)
+      degrees (px,ps: elements):  10: 73.93%  11: 26.07%;  near field r < 0.1: 19.44% of the dofs
+      hp: 248 h-refined, 8 px+1, 200 ps+1, 0 px-1, 992 ps-1
+    4      10624       74912       4        -      1       0           213    1.175e-01    3.909e-01      0.000e+00    0.5297
+  ray effects (circles around the source):  r=0.15: l2 0.173, TV 5.69 (exact 0.103)  r=0.3: l2 0.0876, TV 5.73 (exact 0.00739)  r=0.45: l2 0.0724, TV 5.59 (exact 0.00173)
+      degrees (px,ps: elements):  10: 74.7%  11: 25.23%  21: 0.0753%;  near field r < 0.1: 16.49% of the dofs
+      hp: 344 h-refined, 32 px+1, 328 ps+1, 0 px-1, 1608 ps-1
+    5      16024      120192       4        -      1       0           245    9.791e-02    3.593e-01      0.000e+00    0.6734
+  ray effects (circles around the source):  r=0.15: l2 0.128, TV 5.14 (exact 0.103)  r=0.3: l2 0.073, TV 4.43 (exact 0.00739)  r=0.45: l2 0.0584, TV 4.98 (exact 0.00173)
+      degrees (px,ps: elements):  10: 72.49%  11: 26.51%  21: 0.9985%;  near field r < 0.1: 14.67% of the dofs
+      hp: 584 h-refined, 64 px+1, 416 ps+1, 112 px-1, 2752 ps-1
+    6      24784      187920       4        -      1       0           293    7.463e-02    3.120e-01      0.000e+00     0.836
+  ray effects (circles around the source):  r=0.15: l2 0.073, TV 2.99 (exact 0.103)  r=0.3: l2 0.0462, TV 2.75 (exact 0.00739)  r=0.45: l2 0.0424, TV 5.03 (exact 0.00173)
+      degrees (px,ps: elements):  10: 73.18%  11: 24.92%  20: 0.06456%  21: 1.84%;  near field r < 0.1: 16.23% of the dofs
+      hp: 640 h-refined, 112 px+1, 896 ps+1, 72 px-1, 4536 ps-1
+    7      34744      301400       5        -      1       0           421    6.988e-02    2.782e-01      0.000e+00     1.032
+  ray effects (circles around the source):  r=0.15: l2 0.0564, TV 2.71 (exact 0.103)  r=0.3: l2 0.0543, TV 4.82 (exact 0.00739)  r=0.45: l2 0.0391, TV 4.47 (exact 0.00173)
+      degrees (px,ps: elements):  10: 70.11%  11: 23.23%  20: 0.898%  21: 5.756%;  near field r < 0.1: 19.22% of the dofs
+      hp: 1416 h-refined, 120 px+1, 776 ps+1, 512 px-1, 6592 ps-1
+    8      57424      472048       5        -      1       0           565    5.169e-02    2.318e-01      0.000e+00     1.283
+  ray effects (circles around the source):  r=0.15: l2 0.0201, TV 1.65 (exact 0.103)  r=0.3: l2 0.036, TV 3.43 (exact 0.00739)  r=0.45: l2 0.0311, TV 5.33 (exact 0.00173)
+      degrees (px,ps: elements):  10: 65.81%  11: 27.92%  20: 4.207%  21: 2.062%;  near field r < 0.1: 18.73% of the dofs
+      hp: 2016 h-refined, 256 px+1, 1553 ps+1, 2200 px-1, 11144 ps-1
+    9      89824      719356       6        -      1       0           789    4.168e-02    2.053e-01      0.000e+00     1.623
+  ray effects (circles around the source):  r=0.15: l2 0.0114, TV 1.24 (exact 0.103)  r=0.3: l2 0.023, TV 2.74 (exact 0.00739)  r=0.45: l2 0.0169, TV 2.87 (exact 0.00173)
+      degrees (px,ps: elements):  10: 71.87%  11: 20.27%  20: 3.473%  21: 4.382%;  near field r < 0.1: 23.76% of the dofs
+      hp: 1955 h-refined, 441 px+1, 3591 ps+1, 2872 px-1, 16312 ps-1
+   10     117709      918572       6        -      1       0           933    4.053e-02    1.929e-01      0.000e+00     2.025
+  ray effects (circles around the source):  r=0.15: l2 0.0108, TV 1.55 (exact 0.103)  r=0.3: l2 0.017, TV 2.05 (exact 0.00739)  r=0.45: l2 0.0135, TV 2.23 (exact 0.00173)
+      degrees (px,ps: elements):  10: 75.73%  11: 14.33%  20: 4.146%  21: 5.751%  22: 0.04757%;  near field r < 0.1: 26.61% of the dofs
+      hp: 2142 h-refined, 1455 px+1, 4245 ps+1, 3984 px-1, 14472 ps-1
+   11     150439     1419776       6        -      1       0          1317    3.935e-02    1.849e-01      0.000e+00     2.563
+  ray effects (circles around the source):  r=0.15: l2 0.0142, TV 2.01 (exact 0.103)  r=0.3: l2 0.0163, TV 2.3 (exact 0.00739)  r=0.45: l2 0.0117, TV 2.21 (exact 0.00173)
+      degrees (px,ps: elements):  10: 69.94%  11: 16.13%  20: 4.547%  21: 8.774%  22: 0.6062%;  near field r < 0.1: 21.76% of the dofs
+      hp: 3055 h-refined, 2313 px+1, 4656 ps+1, 6674 px-1, 24377 ps-1
+   12     196744     2107202       6        -      1       0          1573    3.808e-02    1.767e-01      0.000e+00     3.246
+  ray effects (circles around the source):  r=0.15: l2 0.016, TV 2.27 (exact 0.103)  r=0.3: l2 0.0187, TV 3.1 (exact 0.00739)  r=0.45: l2 0.014, TV 3.59 (exact 0.00173)
+      degrees (px,ps: elements):  10: 64.48%  11: 15.84%  12: 0.08946%  20: 5.736%  21: 13.71%  22: 0.1383%;  near field r < 0.1: 14.09% of the dofs
+      hp: 5044 h-refined, 3015 px+1, 5054 ps+1, 10838 px-1, 41386 ps-1
+   13     273604     3116684       6        -      1       0          1669    3.579e-02    1.654e-01      0.000e+00     4.212
+  ray effects (circles around the source):  r=0.15: l2 0.0193, TV 2.59 (exact 0.103)  r=0.3: l2 0.0185, TV 3.14 (exact 0.00739)  r=0.45: l2 0.0164, TV 4.59 (exact 0.00173)
+      degrees (px,ps: elements):  10: 59.13%  11: 16%  12: 0.04094%  20: 9.213%  21: 15.61%  22: 0.002924%;  near field r < 0.1: 11.46% of the dofs
+      hp: 8519 h-refined, 2680 px+1, 7038 ps+1, 24355 px-1, 67482 ps-1
+   14     403549     4381393       7        -      1       0          1781    3.175e-02    1.472e-01      0.000e+00     5.747
+  ray effects (circles around the source):  r=0.15: l2 0.0172, TV 2.21 (exact 0.103)  r=0.3: l2 0.0139, TV 2.53 (exact 0.00739)  r=0.45: l2 0.026, TV 6.07 (exact 0.00173)
+      degrees (px,ps: elements):  10: 59.28%  11: 17.4%  12: 0.02577%  20: 9.975%  21: 13.32%;  near field r < 0.1: 10.74% of the dofs
+      hp: 15281 h-refined, 3932 px+1, 7690 ps+1, 44445 px-1, 93789 ps-1
+   15     641524     5531392       7        -      1       0          2405    2.173e-02    1.268e-01      0.000e+00     7.963
+  ray effects (circles around the source):  r=0.15: l2 0.0146, TV 1.46 (exact 0.103)  r=0.3: l2 0.0115, TV 2.1 (exact 0.00739)  r=0.45: l2 0.0108, TV 3.18 (exact 0.00173)
+      degrees (px,ps: elements):  10: 69.94%  11: 15.23%  12: 0.05612%  20: 7.224%  21: 7.546%  22: 0.001247%;  near field r < 0.1: 16.93% of the dofs
+
++------------------------------------------+------------------+------------+------------------+
+| Total wallclock time elapsed             |     8.069s     7 |     8.069s |     8.069s     0 |
+|                                          |                  |                               |
+| Section                      | no. calls |   min time  rank |   avg time |   max time  rank |
++------------------------------------------+------------------+------------+------------------+
+| assemble                     |        16 |     1.801s     0 |     1.801s |     1.801s     0 |
+| estimate                     |        15 |     1.341s     0 |     1.341s |     1.341s     0 |
+| output                       |        16 |    0.0959s     0 |    0.0959s |    0.0959s     0 |
+| refine: adapt + balance      |        15 |    0.6688s     0 |    0.6688s |    0.6688s     0 |
+| refine: mark                 |        15 |   0.03016s     0 |   0.03016s |   0.03016s     0 |
+| refine: transfer + partition |        15 |    0.1936s     0 |    0.1936s |    0.1936s     0 |
+| setup                        |        16 |    0.1295s     0 |    0.1295s |    0.1295s     0 |
+| solve                        |        16 |    0.2384s     0 |    0.2384s |    0.2384s     0 |
+| sweep schedule               |        16 |    0.2225s     0 |    0.2225s |    0.2225s     0 |
++------------------------------------------+------------------+------------+------------------+
+transport sweeps (16): 0.0948 s avg, 0.108 s max per rank, of which waiting for upstream ranks 8.5e-06 s avg, 1.3e-05 s max

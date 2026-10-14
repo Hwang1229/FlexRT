@@ -10,7 +10,8 @@
  *   I = g on the inflow boundary,
  *
  * upwind DG with Q_px(K) x Q_ps(S) per hyper element (px=, ps=; default
- * Q1 x Q1: 16 / 32 dofs), strong
+ * Q1 x Q1: 16 / 32 dofs; per-element degrees px_K >= 1, ps_K >= 0 with
+ * hp=1 (hp adaptivity, see refine()) or degrees=random (tests)), strong
  * form: every element integrates its own inflow faces, so element rows
  * are assembled independently (no face loop, no write conflicts).
  *
@@ -124,8 +125,8 @@ namespace PhaseSpaceRTE
     unsigned int px_max     = 2;
     unsigned int ps_min     = 0;
     unsigned int ps_max     = 2;
-    std::string  hp_split   = "modal"; // direction split for the hp decision: modal | jump
-    double       hp_smooth  = 0.3;     // modal decay ratio E_p / E_(p-1) below which p is raised (p >= 2)
+    std::string  hp_split   = "jump";  // direction split for the hp decision: jump | modal
+    double       hp_smooth  = 0.5;     // smooth in d: jump_d / top modes_d (and E_p / E_(p-1)) below this
     double       hp_coarsen = 0.05;    // lower a degree where its top-mode energy < hp_coarsen x threshold
     bool         split_out  = false;   // direction-split indicator vs true error (diagnostics)
     std::string  output    = "runs";
@@ -346,6 +347,7 @@ namespace PhaseSpaceRTE
     std::vector<std::unique_ptr<const ElementFE>> fes; // by degree code, created on demand
     void                                          ensure_fe(const unsigned int code);
     std::vector<uint8_t>                          dcode, gcode;
+    std::vector<uint8_t>                          raised; // hp: degree raised in the last refine (bit 0 x, bit 1 s)
     const ElementFE &efe(const int32_t i) const // local element
     {
       return *fes[dcode[i]];
@@ -552,6 +554,7 @@ namespace PhaseSpaceRTE
       double top_x = 0, top_s = 0, decay_x = -1, decay_s = -1, total = 0;
     };
     std::vector<ModalSplit> modal;
+    double                  phi_err_fine = 0; // errors(): phi error with 4 x 4 sub-cells of the leaves
     ModalSplit              modal_split(const int32_t i, const double *u) const;
     void                    split_output(const unsigned int cycle) const; // split_out=1
     void                    hp_stats(const unsigned int cycle) const;     // degrees, near-field dofs
@@ -600,6 +603,7 @@ namespace PhaseSpaceRTE
         dcode[i] = degree_code(prm.px + h % (prm.px_max - prm.px + 1),
                                prm.ps_min + (h / 7) % (prm.ps_max - prm.ps_min + 1));
       }
+    raised.assign(forest->n_local(), 0);
     const SphericalHarmonics &Y = *data.harmonics;
     n_mom                       = Y.size();
     for (unsigned int k = 0; k < n_mom; ++k)
@@ -1795,14 +1799,49 @@ namespace PhaseSpaceRTE
               }
             B.assign(face_dofs[f].size() * Enb.face_dofs[nb.face].size(), 0.0);
             bool any = false;
-            for (unsigned int q = 0; q < qvol.size(); ++q)
+            // spatial points: the part of K next to the neighbour (a finer
+            // neighbour covers only a sub-box of K), with the rule of the
+            // higher spatial degree; the volume points if that is all of K
+            bool full = Enb.px <= E.px;
+            for (int d = 0; d < dx; ++d)
+              full = full && nb.lo[d] == 0.0 && nb.hi[d] == 1.0;
+            std::vector<std::array<double, dx>> sxi;
+            std::vector<Point<dx>>              sx;
+            std::vector<double>                 sJxW;
+            std::vector<std::vector<double>>    sval;
+            if (!full)
             {
-              const Tensor<1, dx> gl = optics.grad_ln_n(xq[q], mat);
+              const QGauss<dx> qsub(std::max(E.px, Enb.px) + 1);
+              for (unsigned int q = 0; q < qsub.size(); ++q)
+              {
+                std::array<double, dx> xs;
+                double                 w = qsub.weight(q);
+                for (int d = 0; d < dx; ++d)
+                {
+                  xs[d] = nb.lo[d] + (nb.hi[d] - nb.lo[d]) * qsub.point(q)[d];
+                  w *= nb.hi[d] - nb.lo[d];
+                }
+                Point<dx>     x;
+                Tensor<2, dx> J;
+                map(g, xs.data(), x, J);
+                sxi.push_back(xs);
+                sx.push_back(x);
+                sJxW.push_back(determinant(J) * w);
+                sval.emplace_back(nX);
+                E.fe.X.values(xs.data(), sval.back().data());
+              }
+            }
+            const unsigned int n_sp = full ? qvol.size() : sx.size();
+            for (unsigned int q = 0; q < n_sp; ++q)
+            {
+              const Tensor<1, dx> gl = optics.grad_ln_n(full ? xq[q] : sx[q], mat);
+              const double        JxWq = full ? JxW[q] : sJxW[q];
+              const auto &        valq = full ? qx_val[q] : sval[q];
               for (unsigned int k = 0; k < tp.size(); ++k)
               {
                 std::array<double, D> xi;
                 for (int d = 0; d < dx; ++d)
-                  xi[d] = qvol.point(q)[d];
+                  xi[d] = full ? qvol.point(q)[d] : sxi[q][d];
                 xi[dx + a_n] = f & 1;
                 xi[dx + a_t] = tp[k];
                 const double phi = AD.lo[0] + hphi * xi[dx], mu = AD.lo[1] + hmu * xi[dx + 1];
@@ -1811,11 +1850,11 @@ namespace PhaseSpaceRTE
                 const double vn = sign * (a_n == 0 ? vphi : vmu);
                 if (vn >= 0)
                   continue;
-                const double ww = -vn * JxW[q] * tw[k];
+                const double ww = -vn * JxWq * tw[k];
                 E.fe.S.values(xi.data() + dx, vs.data());
                 for (unsigned int ix = 0; ix < nX; ++ix)
                   for (unsigned int is = 0; is < nS; ++is)
-                    vc[ix * nS + is] = qx_val[q][ix] * vs[is];
+                    vc[ix * nS + is] = valq[ix] * vs[is];
                 for (const unsigned int a : face_dofs[f])
                   for (const unsigned int bb : face_dofs[f])
                     A[a * n + bb] += ww * vc[a] * vc[bb];
@@ -4018,16 +4057,23 @@ namespace PhaseSpaceRTE
         else if (eta2[i] < prm.coarsen * threshold && level > int(prm.level))
           flags[i] = -1;
       }
-      // hp: a marked element is refined in the direction (x or s) whose
-      // estimated error dominates (modal split: energy of the top Legendre
-      // modes; with ps = 0, or hp_split=jump: the spatial / angular face
-      // parts of eta^2). The degree in that direction is raised if it is
-      // below 2 (no decay information yet; p is much cheaper than the 2^D
-      // children) or if the modes decay fast (E_p / E_{p-1} < hp_smooth);
-      // otherwise (slow decay: not smooth, or the maximal degree) the element
-      // is split in h. Unmarked elements lower a degree whose top modes carry
-      // less than hp_coarsen x threshold (e.g. the angular modes near the
-      // source, where isotropic refinement over-resolves the angle).
+      // hp: a marked element is refined in the direction d (x or s) whose
+      // estimated error dominates (hp_split=jump: the spatial / angular face
+      // parts of eta^2; modal: the energies of the top Legendre modes, with
+      // ps = 0 the face parts). The degree in that direction is raised if the
+      // solution is smooth in d: sigma_d = (face part of eta^2 in d) / (top
+      // modes in d) < hp_smooth (for a smooth solution the jumps are of the
+      // size of the truncation error, well below the top modes; at kinks and
+      // discontinuities they are not) and, for p_d >= 2, the mode energies
+      // decay, E_p / E_(p-1) < hp_smooth. ps = 0 is raised to 1 without a
+      // test. Otherwise (not smooth, or the highest degree) the element is
+      // split in h. Unmarked elements lower a degree whose top modes are
+      // negligible, gamma = hp_coarsen: below gamma x the element's own eta^2
+      // and below gamma x threshold, or below gamma^2 x threshold (no solution
+      // there); the removed energy is about the error added. Example: the
+      // angular modes near the box source, where isotropic refinement driven
+      // by the spatial error over-resolves the angle (split_out: the angular
+      // approximation error there is a few % of the spatial one).
       if (prm.hp)
       {
         int64_t count[5] = {0, 0, 0, 0, 0}; // h, px+, ps+, px-, ps-
@@ -4042,8 +4088,11 @@ namespace PhaseSpaceRTE
           const bool        marked = eta2[i] >= threshold && eta2[i] > 0;
           if (marked)
           {
-            const bool can_px = px < prm.px_max && (px < 2 || (m.decay_x >= 0 && m.decay_x < prm.hp_smooth));
-            const bool can_ps = ps < prm.ps_max && (ps < 2 || (m.decay_s >= 0 && m.decay_s < prm.hp_smooth));
+            const double jx = eta2_space[i], js = eta2[i] - eta2_space[i];
+            const bool   smooth_x = jx < prm.hp_smooth * m.top_x && (px < 2 || m.decay_x < prm.hp_smooth);
+            const bool   smooth_s = ps == 0 || (js < prm.hp_smooth * m.top_s && (ps < 2 || m.decay_s < prm.hp_smooth));
+            const bool   can_px   = px < prm.px_max && smooth_x;
+            const bool   can_ps   = ps < prm.ps_max && smooth_s;
             const bool at_max = forest->local_cell(i).level >= int(prm.max_level);
             if (ex >= es && (can_px || (at_max && px < prm.px_max)))
               ++px;
@@ -4063,18 +4112,24 @@ namespace PhaseSpaceRTE
           }
           else if (flags[i] == 0)
           {
-            if (ps > prm.ps_min && ps > 0 && m.top_s < prm.hp_coarsen * threshold)
+            // not right after raising it (that would oscillate)
+            const double g = prm.hp_coarsen;
+            const auto   negligible = [&](const double top) {
+              return (top < g * eta2[i] && top < g * threshold) || top < g * g * threshold;
+            };
+            if (ps > prm.ps_min && ps > 0 && !(raised[i] & 2) && negligible(m.top_s))
             {
               --ps;
               ++count[4];
             }
-            if (px > 1 && m.top_x < prm.hp_coarsen * threshold)
+            else if (px > 1 && !(raised[i] & 1) && negligible(m.top_x))
             {
               --px;
               ++count[3];
             }
           }
           target[i] = degree_code(px, ps);
+          raised[i] = (px > E.px ? 1 : 0) | (ps > E.ps ? 2 : 0);
         }
         MPI_Allreduce(MPI_IN_PLACE, count, 5, MPI_INT64_T, MPI_SUM, comm);
         pcout << "      hp: " << count[0] << " h-refined, " << count[1] << " px+1, " << count[2] << " ps+1, "
@@ -4099,9 +4154,10 @@ namespace PhaseSpaceRTE
     // degrees of the new leaves: children inherit, a parent takes the
     // highest degrees of its children
     const int32_t        NN = forest->n_local();
-    std::vector<uint8_t> new_code(NN);
+    std::vector<uint8_t> new_code(NN), new_raised(NN, 0);
     std::vector<int>     n_new(NN);
     std::vector<int64_t> new_start(NN + 1, 0);
+    raised.resize(N, 0);
     for (int32_t j = 0; j < NN; ++j)
     {
       unsigned int px = 0, ps = 0;
@@ -4109,6 +4165,7 @@ namespace PhaseSpaceRTE
       {
         px = std::max(px, target[rel[j].old_first + k] / 16u);
         ps = std::max(ps, target[rel[j].old_first + k] % 16u);
+        new_raised[j] |= raised[rel[j].old_first + k];
       }
       new_code[j] = degree_code(px, ps);
       ensure_fe(new_code[j]);
@@ -4131,6 +4188,8 @@ namespace PhaseSpaceRTE
     hf::transfer_variable(comm, old_gfc, forest->global_first_cell(), n_new, new_data.data(), n_moved, moved);
     dcode.resize(forest->n_local());
     hf::transfer_fixed(comm, old_gfc, forest->global_first_cell(), new_code.data(), dcode.data(), 1);
+    raised.resize(forest->n_local());
+    hf::transfer_fixed(comm, old_gfc, forest->global_first_cell(), new_raised.data(), raised.data(), 1);
     t3.stop();
     solution.reinit(0);
     setup();
@@ -4152,7 +4211,7 @@ namespace PhaseSpaceRTE
   void Problem<dx>::errors(double &phi_err, double &phi_norm, double &I_err, double &I_norm,
                            double &max_err)
   {
-    phi_err = phi_norm = I_err = I_norm = max_err = 0;
+    phi_err = phi_norm = I_err = I_norm = max_err = phi_err_fine = 0;
     if (optics.exact)
     {
       if (optics.discrete) // nodal error (round-off if the exact solution is discrete)
@@ -4252,13 +4311,17 @@ namespace PhaseSpaceRTE
     }
     if (!data.has_exact_solution())
       return;
-    // scalar flux on the moment mesh leaves (distributed round robin)
+    // scalar flux on the moment mesh leaves (distributed round robin); also
+    // with a 4^dx times finer rule (phi_err_fine; coarse leaves where the
+    // exact flux has kinks, e.g. at the edges of the box source)
     std::vector<double> coef;
     compute_moment_coefficients(solution, coef);
     const unsigned int P = Utilities::MPI::n_mpi_processes(comm);
     const QGauss<dx>   q(3);
+    const QIterated<dx> qf(QGauss<1>(3), 4);
     const unsigned int nX = nXm;
     std::vector<double> v(nX);
+    double              fine[2] = {0, 0};
     for (size_t l = rank; l < mleaves.size(); l += P)
     {
       CellD c;
@@ -4285,7 +4348,26 @@ namespace PhaseSpaceRTE
         phi_err += JxW * (phi_h - ex) * (phi_h - ex);
         phi_norm += JxW * ex * ex;
       }
+      for (unsigned int k = 0; k < qf.size(); ++k)
+      {
+        double xi[dx];
+        for (int d = 0; d < dx; ++d)
+          xi[d] = qf.point(k)[d];
+        Point<dx>     x;
+        Tensor<2, dx> J;
+        map(g, xi, x, J);
+        mX->values(xi, v.data());
+        double phi_h = 0;
+        for (unsigned int i = 0; i < nX; ++i)
+          phi_h += std::sqrt(4 * numbers::PI) * m[i * n_mom] * v[i];
+        const double ex  = data.exact_scalar_flux(x);
+        const double JxW = determinant(J) * qf.weight(k);
+        fine[0] += JxW * (phi_h - ex) * (phi_h - ex);
+        fine[1] += JxW * ex * ex;
+      }
     }
+    MPI_Allreduce(MPI_IN_PLACE, fine, 2, MPI_DOUBLE, MPI_SUM, comm);
+    phi_err_fine = fine[1] > 0 ? std::sqrt(fine[0] / fine[1]) : 0.0;
     // intensity in phase space (searchlight / box source without scattering)
     if (data.test_case == ProblemData<dx>::Case::searchlight ||
         data.test_case == ProblemData<dx>::Case::source)
@@ -4751,6 +4833,225 @@ namespace PhaseSpaceRTE
   }
 
 
+  // split_out=1 (searchlight / source, sigma_s = 0): per element the
+  // estimated direction split (modal top-mode energies of u_h, spatial /
+  // angular face parts of eta^2) next to the true one, from the exact
+  // intensity I sampled at m^D Gauss points (m = max(px, ps) + 3) and
+  // transformed to the tensor Legendre basis (discrete, exact for the
+  // sampled interpolant): best_x = energy of the modes of I above degree px
+  // in some spatial axis (= ||I - P_x I||^2, P_x the projection to Q_px in
+  // x), best_s the same in angle, err = ||I - u_h||^2, err_in = the part of
+  // the error inside the element's space (not local approximation error:
+  // transported / pollution error). All in physical L2^2 of K x S.
+  // <output>/split-<tag>-cycle<k>.csv, one row per element (gathered to rank 0).
+  template <int dx>
+  void Problem<dx>::split_output(const unsigned int cycle) const
+  {
+    if (!(data.test_case == ProblemData<dx>::Case::searchlight || data.test_case == ProblemData<dx>::Case::source) ||
+        data.sigma_s != 0 || !optics.walls.empty() || optics.graded)
+      return;
+    constexpr int       nf = 18;
+    std::vector<double> rows;
+    rows.reserve(size_t(forest->n_local()) * nf);
+    std::vector<double> f, a, b, e;
+    for (int32_t i = 0; i < forest->n_local(); ++i)
+    {
+      const CellD &      c  = forest->local_cell(i);
+      const Geo          g  = geo(c);
+      const AngularData &AD = ang[ang_of[i]];
+      const ElementFE &  E  = efe(i);
+      const double       hphi = AD.hi[0] - AD.lo[0], hmu = AD.hi[1] - AD.lo[1];
+      const unsigned int m    = std::max(E.px, E.ps) + 3;
+      const QGauss<1>    gq(m);
+      // sqrt(w_q) L_k(t_q): an orthogonal matrix, applied to sqrt(w_q) f(t_q)
+      std::vector<double> T(m * m);
+      for (unsigned int q = 0; q < m; ++q)
+      {
+        const double x = 2 * gq.point(q)[0] - 1;
+        double       P0 = 1, P1 = x;
+        for (unsigned int k = 0; k < m; ++k)
+        {
+          double v = k == 0 ? 1.0 : x;
+          if (k >= 2)
+          {
+            v  = ((2 * k - 1) * x * P1 - (k - 1) * P0) / k;
+            P0 = P1;
+            P1 = v;
+          }
+          T[k * m + q] = std::sqrt((2.0 * k + 1) * gq.weight(q)) * v;
+        }
+      }
+      unsigned int np = 1;
+      for (int d = 0; d < D; ++d)
+        np *= m;
+      f.resize(np);
+      e.resize(np);
+      double        xc[dx];
+      Point<dx>     x;
+      Tensor<2, dx> J;
+      for (int d = 0; d < dx; ++d)
+        xc[d] = 0.5;
+      map(g, xc, x, J);
+      const double meas = std::abs(determinant(J)) * hphi * hmu;
+      const Point<dx> centre = x;
+      for (unsigned int q = 0; q < np; ++q)
+      {
+        double       xi[D], sw = 1;
+        unsigned int r = q;
+        for (int d = 0; d < D; ++d)
+        {
+          xi[d] = gq.point(r % m)[0];
+          sw *= std::sqrt(gq.weight(r % m));
+          r /= m;
+        }
+        map(g, xi, x, J);
+        const double ex = data.exact_intensity(x, AD.lo[0] + xi[dx] * hphi, AD.lo[1] + xi[dx + 1] * hmu);
+        f[q]            = sw * ex;
+        e[q]            = sw * (ex - E.fe.value(ldofs(solution, i), xi));
+      }
+      // transform both, axis by axis (axis d has stride m^d)
+      const auto transform = [&](std::vector<double> &v) {
+        b.resize(np);
+        unsigned int stride = 1;
+        for (int d = 0; d < D; ++d)
+        {
+          for (unsigned int j = 0; j < np; ++j)
+          {
+            const unsigned int k = (j / stride) % m, base = j - k * stride;
+            double             s = 0;
+            for (unsigned int l = 0; l < m; ++l)
+              s += T[k * m + l] * v[base + l * stride];
+            b[j] = s;
+          }
+          std::swap(v, b);
+          stride *= m;
+        }
+      };
+      transform(f);
+      transform(e);
+      double best_x = 0, best_s = 0, best = 0, err = 0, err_in = 0, norm = 0;
+      for (unsigned int j = 0; j < np; ++j)
+      {
+        unsigned int kx = 0, ks = 0, r = j;
+        for (int d = 0; d < D; ++d)
+        {
+          (d < dx ? kx : ks) = std::max(d < dx ? kx : ks, r % m);
+          r /= m;
+        }
+        const double f2 = f[j] * f[j];
+        norm += f2;
+        best_x += kx > E.px ? f2 : 0.0;
+        best_s += ks > E.ps ? f2 : 0.0;
+        best += kx > E.px || ks > E.ps ? f2 : 0.0;
+        err += e[j] * e[j];
+        err_in += kx <= E.px && ks <= E.ps ? e[j] * e[j] : 0.0;
+      }
+      const double v[nf] = {double(c.level),
+                            double(E.px),
+                            double(E.ps),
+                            centre[0],
+                            centre[1],
+                            0.5 * (AD.lo[0] + AD.hi[0]),
+                            0.5 * (AD.lo[1] + AD.hi[1]),
+                            hphi,
+                            modal[i].top_x,
+                            modal[i].top_s,
+                            eta2_space[i],
+                            eta2[i] - eta2_space[i],
+                            best_x * meas,
+                            best_s * meas,
+                            best * meas,
+                            err * meas,
+                            err_in * meas,
+                            norm * meas};
+      rows.insert(rows.end(), v, v + nf);
+    }
+    const unsigned int P   = Utilities::MPI::n_mpi_processes(comm);
+    int                cnt = rows.size();
+    std::vector<int>   counts(P), displs(P, 0);
+    MPI_Gather(&cnt, 1, MPI_INT, counts.data(), 1, MPI_INT, 0, comm);
+    std::vector<double> all;
+    if (rank == 0)
+    {
+      for (unsigned int r = 1; r < P; ++r)
+        displs[r] = displs[r - 1] + counts[r - 1];
+      all.resize(size_t(displs.back()) + counts.back());
+    }
+    MPI_Gatherv(rows.data(), cnt, MPI_DOUBLE, all.data(), counts.data(), displs.data(), MPI_DOUBLE, 0, comm);
+    if (rank != 0)
+      return;
+    std::ofstream out(prm.output + "/split-" + tag + "-cycle" + std::to_string(cycle) + ".csv");
+    out << "level,px,ps,x,y,phi,mu,hphi,est_x,est_s,jump_x,jump_s,best_x,best_s,best,err,err_in,norm\n"
+        << std::setprecision(6);
+    for (size_t k = 0; k < all.size(); k += nf)
+    {
+      for (int j = 0; j < nf; ++j)
+        out << (j ? "," : "") << all[k + j];
+      out << '\n';
+    }
+  }
+
+
+  // per cycle: elements and dofs by degree class, and in the near field
+  // (spatial centre within r < 0.1 of the centre of the box source /
+  // of the unit square); <output>/hp_stats_<tag>.csv
+  template <int dx>
+  void Problem<dx>::hp_stats(const unsigned int cycle) const
+  {
+    const double c0 = 0.5 * (data.source_lo + data.source_hi);
+    std::map<unsigned int, std::array<double, 4>> by; // code -> elements, dofs, near elements, near dofs
+    for (int32_t i = 0; i < forest->n_local(); ++i)
+    {
+      const Geo     g = geo(forest->local_cell(i));
+      double        xc[dx];
+      Point<dx>     x;
+      Tensor<2, dx> J;
+      for (int d = 0; d < dx; ++d)
+        xc[d] = 0.5;
+      map(g, xc, x, J);
+      double r2 = 0;
+      for (int d = 0; d < dx; ++d)
+        r2 += (x[d] - c0) * (x[d] - c0);
+      auto &v = by[dcode[i]];
+      v[0] += 1;
+      v[1] += efe(i).n;
+      v[2] += r2 < 0.01;
+      v[3] += r2 < 0.01 ? efe(i).n : 0;
+    }
+    std::vector<double> flat(16 * 16 * 4, 0.0);
+    for (const auto &kv : by)
+      for (int k = 0; k < 4; ++k)
+        flat[kv.first * 4 + k] = kv.second[k];
+    MPI_Allreduce(MPI_IN_PLACE, flat.data(), flat.size(), MPI_DOUBLE, MPI_SUM, comm);
+    if (rank != 0)
+      return;
+    std::ofstream out(prm.output + "/hp_stats_" + tag + ".csv", cycle == 0 ? std::ios::out : std::ios::app);
+    if (cycle == 0)
+      out << "cycle,px,ps,elements,dofs,near_elements,near_dofs\n";
+    double tot[4] = {0, 0, 0, 0};
+    for (unsigned int code = 0; code < 256; ++code)
+      if (flat[code * 4] > 0)
+      {
+        out << cycle << ',' << code / 16 << ',' << code % 16;
+        for (int k = 0; k < 4; ++k)
+        {
+          out << ',' << std::setprecision(12) << flat[code * 4 + k];
+          tot[k] += flat[code * 4 + k];
+        }
+        out << '\n';
+      }
+    if (prm.hp || prm.degrees != "uniform")
+    {
+      pcout << "      degrees (px,ps: elements):";
+      for (unsigned int code = 0; code < 256; ++code)
+        if (flat[code * 4] > 0)
+          pcout << "  " << code / 16 << code % 16 << ": " << std::setprecision(4) << flat[code * 4] / tot[0] * 100
+                << "%";
+      pcout << ";  near field r < 0.1: " << tot[3] / tot[1] * 100 << "% of the dofs" << std::endl;
+    }
+  }
+
+
   template <int dx>
   void Problem<dx>::run()
   {
@@ -4785,7 +5086,7 @@ namespace PhaseSpaceRTE
       tag += "-p" + std::to_string(prm.px) + std::to_string(prm.ps);
     if (prm.hp)
       tag += "-hp" + std::to_string(prm.px_max) + std::to_string(prm.ps_min) + std::to_string(prm.ps_max) +
-             (prm.hp_split == "jump" ? "-jump" : "");
+             (prm.hp_split == "modal" ? "-modal" : "");
     if (prm.degrees == "random")
       tag += "-random";
     if (!prm.walls.empty())
@@ -4818,7 +5119,7 @@ namespace PhaseSpaceRTE
     if (rank == 0)
       table.open(prm.output + "/convergence-" + tag + ".csv");
     if (rank == 0)
-      table << "cycle,elements,dofs,max_level,gmres,phi_err_rel,I_err_rel,max_err,time" << std::endl;
+      table << "cycle,elements,dofs,max_level,gmres,phi_err_rel,I_err_rel,max_err,time,phi_err_fine" << std::endl;
 
     setup();
     Timer clock;
@@ -4847,13 +5148,17 @@ namespace PhaseSpaceRTE
       if (rank == 0)
         table << cycle << ',' << forest->n_global() << ',' << dofs << ',' << ml << ',' << its << ','
               << (pn > 0 ? pe / pn : 0.0) << ',' << (in > 0 ? ie / in : 0.0) << ',' << me << ','
-              << clock.wall_time() << std::endl;
+              << clock.wall_time() << ',' << phi_err_fine << std::endl;
       output(cycle);
       probes(cycle);
       if (data.test_case == ProblemData<dx>::Case::source)
         ray_effect_output(cycle);
-      if (cycle + 1 < prm.cycles)
+      if (data.test_case == ProblemData<dx>::Case::source || prm.hp || prm.degrees != "uniform")
+        hp_stats(cycle);
+      if (cycle + 1 < prm.cycles || prm.split_out)
         estimate();
+      if (prm.split_out)
+        split_output(cycle);
       if (cycle + 1 < prm.cycles && dx == 2 && data.test_case == ProblemData<dx>::Case::source)
         indicator_grid(cycle);
     }
@@ -4900,8 +5205,7 @@ namespace PhaseSpaceRTE
     prm.hp_coarsen = std::stod(arg["hp_coarsen"]);
     prm.split_out  = arg["split_out"] == "1";
     AssertThrow(prm.coarse == "none" || prm.coarse == "mirror", ExcMessage("unknown coarse space " + prm.coarse));
-    AssertThrow(prm.px >= 1 && prm.px <= 8 && prm.ps <= 7 && (prm.ps >= 1 || prm.hp || prm.degrees != "uniform"),
-                ExcMessage("degrees: 1 <= px <= 8, 1 <= ps <= 7"));
+    AssertThrow(prm.px >= 1 && prm.px <= 8 && prm.ps <= 7, ExcMessage("degrees: 1 <= px <= 8, 0 <= ps <= 7"));
     AssertThrow(prm.degrees == "uniform" || prm.degrees == "random", ExcMessage("degrees=uniform|random"));
     AssertThrow(prm.hp_split == "modal" || prm.hp_split == "jump", ExcMessage("hp_split=modal|jump"));
     AssertThrow(prm.px_max >= prm.px && prm.px_max <= 8 && prm.ps_min <= prm.ps && prm.ps <= prm.ps_max &&
@@ -5435,8 +5739,8 @@ int main(int argc, char **argv)
       {"max_its", "500"},  {"brdf", "norm"},        {"brdf_level", "3"},  {"coarse", "none"},
       {"coarse_tol", "1e-12"}, {"beta", "1"},       {"src", "0.4375:0.5625"},
       {"px", "1"},        {"ps", "1"},             {"hp", "0"},        {"degrees", "uniform"},
-      {"px_max", ""},     {"ps_min", "0"},         {"ps_max", ""},     {"hp_split", "modal"},
-      {"hp_smooth", "0.3"}, {"hp_coarsen", "0.05"}, {"split_out", "0"}};
+      {"px_max", ""},     {"ps_min", "0"},         {"ps_max", ""},     {"hp_split", "jump"},
+      {"hp_smooth", "0.5"}, {"hp_coarsen", "0.05"}, {"split_out", "0"}};
     for (int i = 1; i < argc; ++i)
     {
       const std::string a   = argv[i];
@@ -5452,7 +5756,7 @@ int main(int argc, char **argv)
                                      " [coarse_tol=1e-12] [output=runs] [beta=1] [src=0.4375:0.5625]"
                                      " [px=1] [ps=1] (polynomial degrees in space / angle)"
                                      " [hp=0|1] [degrees=uniform|random] [px_max=2] [ps_min=0] [ps_max=2]"
-                                     " [hp_split=modal|jump] [hp_smooth=0.3] [hp_coarsen=0.05] [split_out=0|1]"));
+                                     " [hp_split=jump|modal] [hp_smooth=0.5] [hp_coarsen=0.05] [split_out=0|1]"));
       arg[a.substr(0, pos)] = a.substr(pos + 1);
     }
     if (arg["dim"] == "3")

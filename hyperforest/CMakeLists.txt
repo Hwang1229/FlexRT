@@ -99,3 +99,42 @@ endforeach()
 add_test(NAME degree_equilibrium_p12_np3 COMMAND mpirun -np 3 $<TARGET_FILE:rte_phase_space>
          mode=equilibrium ps=2 cycles=3 level=1 tol=1e-14 output=${CMAKE_BINARY_DIR}/test-output)
 set_tests_properties(degree_equilibrium_p12_np3 PROPERTIES FAIL_REGULAR_EXPRESSION "e-0[0-9] *[0-9.]+$|e-1[0-1] *[0-9.]+$|Exception")
+# per-element degrees (degrees=random: px in {1, 2}, ps in {ps_min .. 2} per
+# element, redrawn for 30% of the elements every cycle): the exactly
+# representable cases stay exact on nonconforming meshes with faces between
+# different degrees, and the h / p transfer must be exact (checked after
+# every refinement); I = 1 also with piecewise constant angular elements
+# (ps = 0)
+foreach(spec "linear;2;distorted:0.25;3;1;3" "equilibrium;2;square_with_hole;4;0;2" "equilibrium;3;square;4;0;3"
+             "mms;2;layers:2;3;1;3" "mms;3;layers:2;4;1;2" "diffuse-eq;2;square;3;0;3" "fresnel-eq;2;layers:2;3;0;3"
+             "brdf-eq;2;square;4;0;3")
+  list(GET spec 0 kase)
+  list(GET spec 1 dim)
+  list(GET spec 2 mesh)
+  list(GET spec 3 np)
+  list(GET spec 4 psmin)
+  list(GET spec 5 cycles)
+  string(REPLACE ":" "" mtag ${mesh})
+  if(mesh STREQUAL "square_with_hole")
+    set(mesh ${CMAKE_CURRENT_SOURCE_DIR}/../runs/quad_meshes/square_with_hole.msh)
+  endif()
+  if(kase STREQUAL "linear" OR kase STREQUAL "equilibrium")
+    set(sel mode=${kase})
+  else()
+    set(sel case=${kase})
+  endif()
+  set(name hp_random_${kase}_${dim}d_${mtag}_ps${psmin}_np${np})
+  add_test(NAME ${name} COMMAND mpirun -np ${np} $<TARGET_FILE:rte_phase_space> ${sel} dim=${dim} mesh=${mesh}
+           degrees=random ps_min=${psmin} phase=$<IF:$<STREQUAL:${dim},3>,f2,iso> cycles=${cycles} level=1 tol=1e-14
+           output=${CMAKE_BINARY_DIR}/test-output)
+  set_tests_properties(${name} PROPERTIES FAIL_REGULAR_EXPRESSION "e-0[0-9] *[0-9.]+$|e-1[0-1] *[0-9.]+$|Exception")
+endforeach()
+# hp adaptivity (hp=1): the adaptive loop with h and p refinement, p
+# coarsening, transfer and weighted repartitioning runs on 3 and 4 ranks
+foreach(spec "source;3" "searchlight;4")
+  list(GET spec 0 kase)
+  list(GET spec 1 np)
+  add_test(NAME hp_adaptive_${kase}_np${np} COMMAND mpirun -np ${np} $<TARGET_FILE:rte_phase_space> case=${kase}
+           hp=1 cycles=5 level=2 output=${CMAKE_BINARY_DIR}/test-output)
+  set_tests_properties(hp_adaptive_${kase}_np${np} PROPERTIES FAIL_REGULAR_EXPRESSION "Exception")
+endforeach()

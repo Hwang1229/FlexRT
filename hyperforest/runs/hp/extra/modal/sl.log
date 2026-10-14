@@ -1,0 +1,57 @@
+2D space x 2D angle on hyperforest<4>: 4 trees (1 spatial x 4 angular), 8 MPI ranks, case solve/searchlight, sigma_s = 0, 1 moments
+cycle   elements        dofs  maxlev  balance  GMRES  lagged  moment-nodes   phi_L2_rel     I_L2_rel  max_nodal_err   time[s]
+    0       1024       16384       2        -      1       0            21    5.501e-01    7.443e-01      0.000e+00  0.003063
+      degrees (px,ps: elements):  11: 100%;  near field r < 0.1: 0% of the dofs
+      hp: 68 h-refined, 0 px+1, 0 ps+1, 0 px-1, 956 ps-1
+    1       2044       21232       3        -      1       0            85    3.054e-01    4.386e-01      0.000e+00   0.01385
+      degrees (px,ps: elements):  10: 46.77%  11: 53.23%;  near field r < 0.1: 6.631% of the dofs
+      hp: 114 h-refined, 0 px+1, 22 ps+1, 0 px-1, 341 ps-1
+    2       3694       42720       4        -      1       0           209    2.531e-01    3.633e-01      0.000e+00    0.0353
+      degrees (px,ps: elements):  10: 37.95%  11: 61.45%  12: 0.5956%;  near field r < 0.1: 10.06% of the dofs
+      hp: 166 h-refined, 32 px+1, 48 ps+1, 0 px-1, 616 ps-1
+    3       6484       86009       5        -      1       0           421    9.636e-02    1.880e-01      0.000e+00   0.07834
+      degrees (px,ps: elements):  10: 33.08%  11: 61.34%  12: 4.858%  21: 0.4627%  22: 0.2622%;  near field r < 0.1: 7.167% of the dofs
+      hp: 321 h-refined, 62 px+1, 49 ps+1, 0 px-1, 1634 ps-1
+    4      11479      194031       6        -      1       0           565    3.665e-02    1.020e-01      0.000e+00    0.1604
+      degrees (px,ps: elements):  10: 33.18%  11: 48.02%  12: 13.28%  21: 3.023%  22: 2.5%;  near field r < 0.1: 8.883% of the dofs
+      hp: 497 h-refined, 134 px+1, 134 ps+1, 188 px-1, 2565 ps-1
+    5      19669      365461       6        -      1       0           821    2.713e-02    7.476e-02      0.000e+00    0.3068
+      degrees (px,ps: elements):  10: 26.02%  11: 57.13%  12: 3.533%  20: 0.2593%  21: 7.723%  22: 5.338%;  near field r < 0.1: 10.79% of the dofs
+      hp: 637 h-refined, 391 px+1, 283 ps+1, 762 px-1, 4166 ps-1
+    6      29719      568367       6        -      1       0          1045    2.295e-02    6.112e-02      0.000e+00    0.5204
+      degrees (px,ps: elements):  10: 25.49%  11: 53.82%  12: 1.666%  20: 1.716%  21: 11.73%  22: 5.576%;  near field r < 0.1: 9.178% of the dofs
+      hp: 862 h-refined, 563 px+1, 556 ps+1, 2094 px-1, 5839 ps-1
+    7      42994      822117       7        -      1       0          1461    1.981e-02    5.721e-02      0.000e+00    0.8361
+      degrees (px,ps: elements):  10: 26.27%  11: 44.57%  12: 1.675%  20: 2.354%  21: 22.74%  22: 2.393%;  near field r < 0.1: 8.468% of the dofs
+      hp: 1267 h-refined, 718 px+1, 881 ps+1, 5934 px-1, 8686 ps-1
+    8      62509     1208087       7        -      1       0          1881    1.559e-02    5.406e-02      0.000e+00     1.263
+      degrees (px,ps: elements):  10: 26.53%  11: 40.04%  12: 2.836%  20: 5.724%  21: 21.83%  22: 3.041%;  near field r < 0.1: 8.578% of the dofs
+      hp: 1419 h-refined, 954 px+1, 1794 ps+1, 7570 px-1, 16208 ps-1
+    9      84694     1545251       7        -      1       0          2129    1.264e-02    5.250e-02      0.000e+00     1.842
+      degrees (px,ps: elements):  10: 29.38%  11: 37.8%  12: 2.435%  20: 9.57%  21: 16.85%  22: 3.974%;  near field r < 0.1: 10.98% of the dofs
+      hp: 2045 h-refined, 1606 px+1, 1995 ps+1, 12802 px-1, 19937 ps-1
+   10     116254     2148928       7        -      1       0          2713    1.042e-02    5.205e-02      0.000e+00      2.64
+      degrees (px,ps: elements):  10: 34.25%  11: 32.03%  12: 2.234%  20: 6.555%  21: 21.34%  22: 3.598%;  near field r < 0.1: 10.54% of the dofs
+      hp: 2833 h-refined, 2361 px+1, 2556 ps+1, 12207 px-1, 32360 ps-1
+   11     159484     2863569       7        -      1       0          3421    9.288e-03    5.209e-02      0.000e+00      3.66
+      degrees (px,ps: elements):  10: 34.27%  11: 27.67%  12: 1.067%  20: 11.12%  21: 22.63%  22: 3.24%;  near field r < 0.1: 11.66% of the dofs
+      hp: 3533 h-refined, 3190 px+1, 3909 ps+1, 22858 px-1, 45019 ps-1
+   12     213424     3530815       7        -      1       0          3977    8.316e-03    5.135e-02      0.000e+00     5.007
+      degrees (px,ps: elements):  10: 37.82%  11: 23.9%  12: 0.9652%  20: 13.06%  21: 22.15%  22: 2.111%;  near field r < 0.1: 12.84% of the dofs
+
++------------------------------------------+------------------+------------+------------------+
+| Total wallclock time elapsed             |     5.023s     3 |     5.024s |     5.024s     0 |
+|                                          |                  |                               |
+| Section                      | no. calls |   min time  rank |   avg time |   max time  rank |
++------------------------------------------+------------------+------------+------------------+
+| assemble                     |        13 |     1.648s     0 |     1.648s |     1.648s     0 |
+| estimate                     |        12 |    0.8351s     0 |    0.8351s |    0.8351s     0 |
+| output                       |        13 |   0.06867s     0 |   0.06867s |   0.06867s     0 |
+| refine: adapt + balance      |        12 |    0.3954s     0 |    0.3954s |    0.3954s     0 |
+| refine: mark                 |        12 |    0.0136s     0 |    0.0136s |    0.0136s     0 |
+| refine: transfer + partition |        12 |    0.1799s     0 |    0.1799s |    0.1799s     0 |
+| setup                        |        13 |    0.0955s     0 |    0.0955s |    0.0955s     0 |
+| solve                        |        13 |    0.2479s     0 |    0.2479s |    0.2479s     0 |
+| sweep schedule               |        13 |     0.063s     0 |     0.063s |     0.063s     0 |
++------------------------------------------+------------------+------------+------------------+
+transport sweeps (13): 0.111 s avg, 0.164 s max per rank, of which waiting for upstream ranks 0.0487 s avg, 0.101 s max

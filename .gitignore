@@ -11,6 +11,7 @@ CMakeCache.txt
 *.visit
 flux_grid-*.csv
 indicator_grid-*.csv
+split-*-cycle*.csv
 slices-*.csv
 test-output/
 
