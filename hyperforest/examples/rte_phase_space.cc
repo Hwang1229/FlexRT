@@ -627,17 +627,23 @@ namespace PhaseSpaceRTE
     void make_angular_data(const CellD &c, const ElementFE &E, AngularData &A, const bool full) const;
     // J(I) = \int w(x) phi(x) dx / \int w dx, phi = \int I ds, with a smooth
     // (C^1) weight: disk cos^2(pi rho / 2r) for rho = |x - c| < r; ring
-    // cos^2(pi (rho - r) / 2w) for |rho - r| < w
+    // cos^2(pi (rho - r) / 2w) for |rho - r| < w. far (oracle, case=source):
+    // w = s(rho) (phi - phi_h)(x), W = 1, with the cut-off s = 1 for rho >= r,
+    // cos^2(pi (r - rho) / 2w) for r - w < rho < r, 0 inside; then
+    // J(I) - J(u_h) = \int s (phi - phi_h)^2 dx, the far-field error of the
+    // scalar flux, and the DWR contributions split it among the elements
     struct Qoi
     {
-      int       type = 0; // 0 none, 1 disk, 2 ring
+      int       type = 0; // 0 none, 1 disk, 2 ring, 3 far
       Point<dx> c;
       double    r = 0, w = 0, W = 1; // W = \int w dx
-      double    weight(const Point<dx> &x) const
+      double    weight(const Point<dx> &x) const // type 3: the cut-off s
       {
         const double rho = x.distance(c);
         if (type == 1)
           return rho < r ? std::pow(std::cos(0.5 * numbers::PI * rho / r), 2) : 0.0;
+        if (type == 3)
+          return rho >= r ? 1.0 : rho > r - w ? std::pow(std::cos(0.5 * numbers::PI * (r - rho) / w), 2) : 0.0;
         return std::abs(rho - r) < w ? std::pow(std::cos(0.5 * numbers::PI * (rho - r) / w), 2) : 0.0;
       }
       double reach() const // the support lies in |x - c| < reach()
@@ -665,6 +671,17 @@ namespace PhaseSpaceRTE
     bool local_problems_ok() const;
     void setup_qoi();
     void qoi_spatial(const CellD &c, const ElementFE &E, double *jx) const; // (2 /) W \int_c w v_ix dx
+    // qoi=far: the exact scalar flux on a far_n^2 cell-centred grid (bilinear
+    // interpolation), the moment coefficients of u_h (phi_h) of this cycle,
+    // the spatial integrals by spatial cell and degree, \int s (phi - phi_h)^2
+    unsigned int        far_n = 0;
+    std::vector<double> far_exact, far_coef;
+    mutable std::map<std::array<int64_t, dx + 3>, std::vector<double>> far_cache;
+    double              far_err2 = 0;
+    double              far_exact_at(const Point<dx> &x) const;
+    double              far_phi_h(const int32_t node, const double *xi) const;
+    void                far_spatial(const CellD &c, const ElementFE &E, double *jx) const;
+    double              far_error2() const;
     void solve_adjoint();
     void enriched_adjoint();
     void goal_estimate(const unsigned int cycle, const double I_err, const double I_norm);
@@ -4091,8 +4108,38 @@ namespace PhaseSpaceRTE
       qoi.w = v[1];
       AssertThrow(qoi.w > 0 && qoi.w < qoi.r, ExcMessage("qoi ring: 0 < w < r0"));
     }
+    else if (kind == "far")
+    {
+      AssertThrow(v.size() == 2 && v[1] > 0 && v[1] <= v[0], ExcMessage("qoi=far:<r0>:<w>, 0 < w <= r0"));
+      AssertThrow(data.test_case == ProblemData<dx>::Case::source && data.has_exact_solution(),
+                  ExcMessage("qoi=far needs case=source with sigma = 0 (the exact scalar flux)"));
+      qoi.type = 3;
+      for (int d = 0; d < dx; ++d)
+        qoi.c[d] = 0.5 * (data.source_lo + data.source_hi);
+      qoi.r = v[0];
+      qoi.w = v[1];
+      qoi.W = 1;
+      Timer              t;
+      const unsigned int P = Utilities::MPI::n_mpi_processes(comm);
+      far_n                = 1024;
+      far_exact.assign(far_n * far_n, 0.0);
+      for (unsigned int k = rank; k < far_n * far_n; k += P)
+      {
+        Point<dx> x;
+        x[0] = (k % far_n + 0.5) / far_n;
+        x[1] = (k / far_n + 0.5) / far_n;
+        if (qoi.weight(x) > 0 || x.distance(qoi.c) > qoi.r - qoi.w - 2.0 / far_n)
+          far_exact[k] = data.exact_scalar_flux(x);
+      }
+      MPI_Allreduce(MPI_IN_PLACE, far_exact.data(), far_exact.size(), MPI_DOUBLE, MPI_SUM, comm);
+      J_exact = std::numeric_limits<double>::quiet_NaN(); // per cycle: J_h + \int s (phi - phi_h)^2
+      pcout << "quantity of interest " << prm.qoi << " (oracle): \\int s (phi - phi_h) phi dx, J - J_h = "
+            << "\\int s (phi - phi_h)^2 dx; exact flux on a " << far_n << "^2 grid in " << std::setprecision(3)
+            << t.wall_time() << " s" << std::endl;
+      return;
+    }
     else
-      AssertThrow(false, ExcMessage("qoi=disk:<x0>:<y0>:<r> | ring:<r0>:<w>"));
+      AssertThrow(false, ExcMessage("qoi=disk:<x0>:<y0>:<r> | ring:<r0>:<w> | far:<r0>:<w>"));
     const double       r0 = qoi.type == 1 ? 0.0 : qoi.r - qoi.w, r1 = qoi.reach();
     const QGauss<1>    gr(40);
     const unsigned int na = qoi.type == 1 ? 256 : 2048;
@@ -4130,6 +4177,8 @@ namespace PhaseSpaceRTE
   template <int dx>
   void Problem<dx>::qoi_spatial(const CellD &c, const ElementFE &E, double *jx) const
   {
+    if (qoi.type == 3)
+      return far_spatial(c, E, jx);
     std::fill(jx, jx + E.nX, 0.0);
     if (qoi.type == 0)
       return;
@@ -4180,6 +4229,164 @@ namespace PhaseSpaceRTE
       for (unsigned int ix = 0; ix < E.nX; ++ix)
         jx[ix] += f * vv[ix];
     }
+  }
+
+
+  // qoi=far: the exact scalar flux, bilinear on the cell-centred grid
+  template <int dx>
+  double Problem<dx>::far_exact_at(const Point<dx> &x) const
+  {
+    const int    n = far_n;
+    const double u = x[0] * n - 0.5, v = x[1] * n - 0.5;
+    const int    i = std::min(n - 2, std::max(0, int(std::floor(u))));
+    const int    j = std::min(n - 2, std::max(0, int(std::floor(v))));
+    const double a = std::min(1.0, std::max(0.0, u - i)), b = std::min(1.0, std::max(0.0, v - j));
+    const double *f = &far_exact[size_t(j) * n + i];
+    return (1 - b) * ((1 - a) * f[0] + a * f[1]) + b * ((1 - a) * f[n] + a * f[n + 1]);
+  }
+
+
+  // phi_h at the reference point xi of the moment-mesh node (far_coef)
+  template <int dx>
+  double Problem<dx>::far_phi_h(const int32_t node, const double *xi) const
+  {
+    std::vector<double> v(nXm);
+    mX->values(xi, v.data());
+    double phi = 0;
+    for (unsigned int i = 0; i < nXm; ++i)
+      phi += far_coef[(size_t(node) * nXm + i) * n_mom] * v[i];
+    return std::sqrt(4 * numbers::PI) * phi;
+  }
+
+
+  // qoi=far: jx[ix] = (2 /) W \int_k s (phi - phi_h) v_ix dx on the spatial
+  // cell k of c, leaf by leaf of the moment mesh below k (phi_h is a
+  // polynomial on each leaf; if k is finer than the moment mesh, on k inside
+  // the leaf containing it), Gauss rules with px + 3 points per direction.
+  // Cached by spatial cell and degree until the next cycle.
+  template <int dx>
+  void Problem<dx>::far_spatial(const CellD &c, const ElementFE &E, double *jx) const
+  {
+    using CellX   = hf::Cell<dx>;
+    const CellX k = ps.spatial_cell(c);
+    std::array<int64_t, dx + 3> key;
+    key[0] = k.tree;
+    key[1] = k.level;
+    key[2] = E.px;
+    for (int d = 0; d < dx; ++d)
+      key[3 + d] = k.x[d];
+    const auto hit = far_cache.find(key);
+    if (hit != far_cache.end())
+    {
+      std::copy(hit->second.begin(), hit->second.end(), jx);
+      return;
+    }
+    std::fill(jx, jx + E.nX, 0.0);
+    CellX a   = k;
+    auto  pos = std::lower_bound(mnodes.begin(), mnodes.end(), a);
+    while (pos == mnodes.end() || !(*pos == a))
+    {
+      AssertThrow(a.level > 0, ExcInternalError());
+      a   = a.parent();
+      pos = std::lower_bound(mnodes.begin(), mnodes.end(), a);
+    }
+    std::vector<int32_t> leaves, stack(1, int32_t(pos - mnodes.begin()));
+    while (!stack.empty())
+    {
+      const int32_t p = stack.back();
+      stack.pop_back();
+      if (mchildren[p][0] < 0)
+        leaves.push_back(p);
+      else
+        for (int ch = 0; ch < (1 << dx); ++ch)
+          stack.push_back(mchildren[p][ch]);
+    }
+    const Geo           g      = geo(c);
+    const unsigned int  m      = E.px + 3;
+    const QGauss<1> &   g1     = gauss1[m];
+    const double        factor = (ProblemData<dx>::mu_symmetric ? 2.0 : 1.0) / qoi.W;
+    std::vector<double> vv(E.nX);
+    unsigned int        nq = 1;
+    for (int d = 0; d < dx; ++d)
+      nq *= m;
+    for (const int32_t p : leaves)
+    {
+      const CellX &l = mnodes[p];
+      double       lo[dx], size = 1; // the leaf (or all of k) in the reference coordinates of k
+      for (int d = 0; d < dx; ++d)
+        lo[d] = l.level >= k.level ? double(l.x[d] - k.x[d]) / k.length() : 0.0;
+      if (l.level >= k.level)
+        size = double(l.length()) / k.length();
+      for (unsigned int q = 0; q < nq; ++q)
+      {
+        double       xi[dx], xl[dx], w = 1;
+        unsigned int r = q;
+        for (int d = 0; d < dx; ++d)
+        {
+          xi[d] = lo[d] + size * g1.point(r % m)[0];
+          w *= size * g1.weight(r % m);
+          xl[d] = (k.x[d] + xi[d] * k.length() - double(l.x[d])) / l.length();
+          r /= m;
+        }
+        Point<dx>     x;
+        Tensor<2, dx> J;
+        map(g, xi, x, J);
+        const double sw = qoi.weight(x);
+        if (sw == 0.0)
+          continue;
+        const double wq = sw * (far_exact_at(x) - far_phi_h(p, xl));
+        E.fe.X.values(xi, vv.data());
+        const double f = factor * wq * determinant(J) * w;
+        for (unsigned int ix = 0; ix < E.nX; ++ix)
+          jx[ix] += f * vv[ix];
+      }
+    }
+    far_cache[key].assign(jx, jx + E.nX);
+  }
+
+
+  // qoi=far: \int s (phi - phi_h)^2 dx over the leaves of the moment mesh
+  // (the rules of far_spatial), i.e. J - J_h
+  template <int dx>
+  double Problem<dx>::far_error2() const
+  {
+    const unsigned int P  = Utilities::MPI::n_mpi_processes(comm);
+    const unsigned int m  = mpx + 3;
+    const QGauss<1> &  g1 = gauss1[m];
+    unsigned int       nq = 1;
+    for (int d = 0; d < dx; ++d)
+      nq *= m;
+    double sum = 0;
+    for (size_t t = rank; t < mleaves.size(); t += P)
+    {
+      const int32_t p = mleaves[t];
+      CellD         c;
+      c.tree  = ps.index.tree(mnodes[p].tree, 0);
+      c.level = mnodes[p].level;
+      for (int d = 0; d < dx; ++d)
+        c.x[d] = mnodes[p].x[d];
+      const Geo g = geo(c);
+      for (unsigned int q = 0; q < nq; ++q)
+      {
+        double       xi[dx], w = 1;
+        unsigned int r = q;
+        for (int d = 0; d < dx; ++d)
+        {
+          xi[d] = g1.point(r % m)[0];
+          w *= g1.weight(r % m);
+          r /= m;
+        }
+        Point<dx>     x;
+        Tensor<2, dx> J;
+        map(g, xi, x, J);
+        const double sw = qoi.weight(x);
+        if (sw == 0.0)
+          continue;
+        const double e = far_exact_at(x) - far_phi_h(p, xi);
+        sum += sw * e * e * determinant(J) * w;
+      }
+    }
+    return Utilities::MPI::sum(sum, comm);
   }
 
 
@@ -4885,7 +5092,17 @@ namespace PhaseSpaceRTE
     const bool goal = qoi.type > 0;
     if (goal)
     {
+      if (qoi.type == 3) // the weight depends on phi_h of this cycle
+      {
+        compute_moment_coefficients(solution, far_coef);
+        far_cache.clear();
+      }
       solve_adjoint();
+      if (qoi.type == 3)
+      {
+        far_err2 = far_error2();
+        J_exact  = J_h + far_err2;
+      }
       if (prm.dwr_adjoint == "global")
         enriched_adjoint();
     }
@@ -7406,7 +7623,7 @@ int main(int argc, char **argv)
                                      " [px=1] [ps=1] (polynomial degrees in space / angle)"
                                      " [hp=0|1] [degrees=uniform|random] [px_max=2] [ps_min=0] [ps_max=2]"
                                      " [hp_split=jump|modal] [hp_smooth=0.5] [hp_coarsen=0.05] [split_out=0|1]"
-                                     " [estimator=jump|residual|dwr] [qoi=disk:<x0>:<y0>:<r>|ring:<r0>:<w>]"
+                                     " [estimator=jump|residual|dwr] [qoi=disk:<x0>:<y0>:<r>|ring:<r0>:<w>|far:<r0>:<w>]"
                                      " [dwr_adjoint=local|global] [hp_rule=modal|enrich|enrich-goal] [est_out=0|1]"
                                      " [max_dofs=0] (no refinement that would exceed this many dofs)"));
       arg[a.substr(0, pos)] = a.substr(pos + 1);

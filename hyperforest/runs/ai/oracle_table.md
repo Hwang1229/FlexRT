@@ -1,0 +1,32 @@
+| marking, refinement | dofs | phi | far r > 0.2 | circle r = 0.45 | excess TV |
+|---|---|---|---|---|---|
+| jump, h | 0.51M | 6.57e-02 | 2.89e-02 | 3.06e-02 | 3.61 |
+| jump, h | 1.06M | 4.59e-02 | 1.90e-02 | 2.26e-02 | 2.72 |
+| jump, h | 2.18M | 3.96e-02 | 1.64e-02 | 1.03e-02 | 1.75 |
+| jump, h | 4.40M | 3.12e-02 | 1.83e-02 | 1.85e-02 | 3.96 |
+| jump, uniform px=2 | 0.55M | 7.95e-02 | 8.16e-03 | 6.23e-03 | 1.22 |
+| jump, uniform px=2 | 1.10M | 6.28e-02 | 1.65e-02 | 1.45e-02 | 2.22 |
+| jump, uniform px=2 | 2.22M | 4.30e-02 | 1.07e-02 | 1.29e-02 | 2.09 |
+| jump, uniform px=2 | 4.57M | 2.25e-02 | 8.22e-03 | 4.43e-03 | 0.87 |
+| jump, hp enrich | 0.64M | 7.07e-02 | 9.80e-03 | 8.44e-03 | 1.25 |
+| jump, hp enrich | 1.31M | 5.42e-02 | 1.14e-02 | 8.85e-03 | 1.62 |
+| jump, hp enrich | 2.63M | 4.13e-02 | 1.38e-02 | 1.57e-02 | 2.51 |
+| oracle far, h | 0.52M | 8.50e-02 | 3.63e-02 | 3.42e-02 | 2.92 |
+| oracle far, h | 1.06M | 6.86e-02 | 3.27e-02 | 7.16e-02 | 11.23 |
+| oracle far, h | 2.19M | 4.04e-02 | 1.75e-02 | 1.13e-02 | 1.73 |
+| oracle far, h | 4.44M | 2.73e-02 | 1.88e-02 | 8.09e-03 | 1.36 |
+| oracle far, hp enrich | 0.46M | 7.02e-02 | 3.45e-02 | 4.14e-02 | 3.68 |
+| oracle far, hp enrich | 0.86M | 3.24e-02 | 2.77e-02 | 1.55e-02 | 2.47 |
+| oracle far, hp enrich | 1.86M | 1.71e-02 | 1.91e-02 | 2.20e-02 | 3.04 |
+| oracle far, hp enrich | 3.99M | 9.76e-03 | 1.10e-02 | 1.68e-02 | 3.03 |
+| oracle far, hp enrich-goal | 0.51M | 6.13e-02 | 2.45e-02 | 2.45e-02 | 2.43 |
+| oracle far, hp enrich-goal | 0.94M | 2.53e-02 | 1.73e-02 | 1.49e-02 | 1.96 |
+| oracle far, hp enrich-goal | 2.02M | 1.33e-02 | 1.33e-02 | 2.21e-02 | 3.68 |
+| oracle far, hp enrich-goal | 4.15M | 9.00e-03 | 8.50e-03 | 9.46e-03 | 1.59 |
+| oracle all, h | 0.51M | 5.33e-02 | 4.60e-02 | 6.13e-02 | 5.74 |
+| oracle all, h | 1.07M | 3.32e-02 | 2.88e-02 | 2.92e-02 | 3.51 |
+| oracle all, h | 2.26M | 2.53e-02 | 3.30e-02 | 3.58e-02 | 3.66 |
+| oracle all, h | 4.92M | 1.83e-02 | 2.01e-02 | 2.42e-02 | 3.46 |
+| oracle all, hp enrich-goal | 0.71M | 1.83e-02 | 3.94e-02 | 4.70e-02 | 3.94 |
+| oracle all, hp enrich-goal | 1.51M | 8.54e-03 | 1.61e-02 | 1.36e-02 | 1.94 |
+| oracle all, hp enrich-goal | 3.46M | 7.26e-03 | 1.23e-02 | 2.30e-02 | 3.94 |
