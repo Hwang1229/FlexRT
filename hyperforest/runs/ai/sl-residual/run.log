@@ -1,0 +1,53 @@
+2D space x 2D angle on hyperforest<4>: 4 trees (1 spatial x 4 angular), 8 MPI ranks, case solve/searchlight, sigma_s = 0, 1 moments
+cycle   elements        dofs  maxlev  balance  GMRES  lagged  moment-nodes   phi_L2_rel     I_L2_rel  max_nodal_err   time[s]
+    0       1024       16384       2        -      1       0            21    5.501e-01    7.443e-01      0.000e+00  0.006206
+      degrees (px,ps: elements):  11: 100%;  near field r < 0.1: 0% of the dofs
+      estimators: jump 1.765e-02, residual 1.582e-02 (/ ||I - I_h|| = 0.987, 0.885)
+      hp (enrich): 0 h-refined, 56 px+1, 7 ps+1, 0 px-1, 960 ps-1; lowering bar 1.15e-14
+    1       1024        6124       2        -      1       0            21    3.780e-01    6.341e-01      0.000e+00   0.07075
+      degrees (px,ps: elements):  10: 93.75%  11: 0.09766%  12: 0.6836%  21: 5.469%;  near field r < 0.1: 0% of the dofs
+      estimators: jump 2.289e-02, residual 1.825e-02 (/ ||I - I_h|| = 1.5, 1.2)
+      hp (enrich): 9 h-refined, 7 px+1, 47 ps+1, 0 px-1, 0 ps-1; lowering bar 3.67e-15
+    2       1159       13414       3        -      1       0            45    2.985e-01    4.391e-01      0.000e+00    0.1229
+      degrees (px,ps: elements):  10: 82.83%  11: 0.08628%  21: 12.42%  22: 4.659%;  near field r < 0.1: 0% of the dofs
+      estimators: jump 1.990e-02, residual 1.840e-02 (/ ||I - I_h|| = 1.89, 1.74)
+      hp (enrich): 57 h-refined, 0 px+1, 20 ps+1, 7 px-1, 20 ps-1; lowering bar 2.15e-14
+    3       2059       72299       4        -      1       0           133    9.982e-02    1.832e-01      0.000e+00     0.224
+      degrees (px,ps: elements):  10: 46.67%  11: 0.1943%  12: 0.1457%  20: 0.9228%  21: 20.2%  22: 31.86%;  near field r < 0.1: 6.274% of the dofs
+      estimators: jump 9.637e-03, residual 7.939e-03 (/ ||I - I_h|| = 2.35, 1.93)
+      hp (enrich): 135 h-refined, 0 px+1, 2 ps+1, 39 px-1, 98 ps-1; lowering bar 4.07e-14
+    4       4099      237048       5        -      1       0           273    1.501e-02    3.289e-02      0.000e+00    0.4854
+      degrees (px,ps: elements):  10: 23.44%  11: 0.9271%  12: 0.1708%  20: 2%  21: 6.66%  22: 66.8%;  near field r < 0.1: 8.163% of the dofs
+      estimators: jump 2.212e-03, residual 1.889e-03 (/ ||I - I_h|| = 2.99, 2.55)
+      hp (enrich): 273 h-refined, 0 px+1, 0 ps+1, 63 px-1, 314 ps-1; lowering bar 9.88e-15
+    5       8314      564341       5        -      1       0           541    5.037e-03    1.802e-02      0.000e+00     1.129
+      degrees (px,ps: elements):  10: 12.32%  11: 0.4089%  12: 0.7698%  20: 1.022%  21: 5.088%  22: 80.39%;  near field r < 0.1: 10.71% of the dofs
+      estimators: jump 1.716e-03, residual 8.304e-04 (/ ||I - I_h|| = 4.23, 2.05)
+      hp (enrich): 554 h-refined, 0 px+1, 0 ps+1, 47 px-1, 503 ps-1; lowering bar 7.75e-16
+    6      17929     1301673       6        -      1       0           669    2.338e-03    1.007e-02      0.000e+00     2.054
+      degrees (px,ps: elements):  10: 6.81%  11: 0.2845%  12: 0.4295%  20: 0.8199%  21: 4.858%  22: 86.8%;  near field r < 0.1: 10.38% of the dofs
+      estimators: jump 9.291e-04, residual 3.771e-04 (/ ||I - I_h|| = 4.1, 1.66)
+      hp (enrich): 1194 h-refined, 0 px+1, 1 ps+1, 258 px-1, 837 ps-1; lowering bar 8.51e-17
+    7      36709     2747956       6        -      1       0          1293    1.334e-03    5.326e-03      0.000e+00     4.365
+      degrees (px,ps: elements):  10: 3.582%  11: 0.2697%  12: 0.6429%  20: 0.5693%  21: 5.576%  22: 89.36%;  near field r < 0.1: 8.771% of the dofs
+      estimators: jump 4.986e-04, residual 2.364e-04 (/ ||I - I_h|| = 4.16, 1.97)
+      stop: the next cycle would exceed max_dofs = 5e+06
+
++-------------------------------------------+------------------+------------+------------------+
+| Total wallclock time elapsed              |     5.011s     7 |     5.011s |     5.011s     0 |
+|                                           |                  |                               |
+| Section                       | no. calls |   min time  rank |   avg time |   max time  rank |
++-------------------------------------------+------------------+------------+------------------+
+| assemble                      |         8 |     1.574s     0 |     1.574s |     1.574s     0 |
+| estimate                      |         8 |    0.2878s     0 |    0.2878s |    0.2878s     0 |
+| goal: estimators              |         8 |      0.92s     0 |      0.92s |      0.92s     0 |
+| refine: adapt + balance       |         7 |   0.03961s     0 |   0.03961s |   0.03961s     0 |
+| refine: enrichment prediction |         7 |     1.631s     0 |     1.631s |     1.631s     0 |
+| refine: mark                  |         7 |     1.632s     0 |     1.632s |     1.632s     0 |
+| refine: transfer + partition  |         7 |   0.05113s     0 |   0.05113s |   0.05113s     0 |
+| setup                         |         8 |   0.03851s     0 |   0.03851s |   0.03851s     0 |
+| solve                         |         8 |    0.2069s     0 |    0.2069s |    0.2069s     0 |
+| sweep schedule                |         8 |  0.008602s     0 |  0.008602s |  0.008602s     0 |
++-------------------------------------------+------------------+------------+------------------+
+transport sweeps (8): 0.0763 s avg, 0.125 s max per rank, of which waiting for upstream ranks 0.0285 s avg, 0.0718 s max
+safe_run: peak RSS 3161 MB
