@@ -1,0 +1,22 @@
+Mode equilibrium, case searchlight, sigma_s = 0.5, phase iso (L = 0, 1 angular moments), 12 threads
+cycle   slabs    x-cells       dofs   Lang    SI      max|I-1|               time[s]
+    0       4        256       4096      0    16    7.1446e-11         nan   0.01403
+    1      10       1285      20560      1     1    1.6752e-11         nan   0.02861
+    2      25       7609     121744      2     1    5.4324e-12         nan    0.1554
+    3      10       1285      20560      1     1    1.3206e-12         nan   0.03658
+    4      25       7591     121456      2     1    2.2602e-12         nan    0.1839
+(convergence history written to convergence_equilibrium.csv)
+
+
++---------------------------------------------+------------+------------+
+| Total wallclock time elapsed since start    |     0.477s |            |
+|                                             |            |            |
+| Section                         | no. calls |  wall time | % of total |
++---------------------------------+-----------+------------+------------+
+| moment mesh                     |         5 |     0.011s |       2.3% |
+| output                          |         5 |    0.0152s |       3.2% |
+| refine                          |         4 |   0.00779s |       1.6% |
+| setup + assemble slabs          |         5 |     0.393s |        83% |
+| source iteration                |         5 |   0.00374s |      0.78% |
++---------------------------------+-----------+------------+------------+
+

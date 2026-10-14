@@ -1,0 +1,25 @@
+Mode space-angle, case searchlight, sigma_s = 0.5, phase hg:0.8:16 (L = 16, 153 angular moments), 12 threads
+cycle   slabs    x-cells       dofs   Lang    SI                             time[s]
+    0       4        256       4096      0    13           nan         nan    0.0152
+    1      10        892      14272      1    13           nan         nan   0.02051
+    2      22       2332      37312      2    11           nan         nan   0.03954
+    3      31       5563      89008      3    10           nan         nan   0.07515
+    4      43      18241     291856      4     9           nan         nan    0.1919
+    5      67      48391     774256      5     7           nan         nan    0.5159
+    6      85     120229    1923664      5     7           nan         nan      1.02
+(convergence history written to convergence_space-angle-sigma0.5-hg_0.8_16.csv)
+
+
++---------------------------------------------+------------+------------+
+| Total wallclock time elapsed since start    |      1.96s |            |
+|                                             |            |            |
+| Section                         | no. calls |  wall time | % of total |
++---------------------------------+-----------+------------+------------+
+| error indicators                |         6 |    0.0511s |       2.6% |
+| moment mesh                     |         7 |     0.187s |       9.5% |
+| output                          |         7 |    0.0735s |       3.7% |
+| refine                          |         6 |    0.0151s |      0.77% |
+| setup + assemble slabs          |         7 |     0.834s |        42% |
+| source iteration                |         7 |     0.785s |        40% |
++---------------------------------+-----------+------------+------------+
+

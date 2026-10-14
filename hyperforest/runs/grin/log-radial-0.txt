@@ -1,0 +1,22 @@
+2D space x 2D angle on hyperforest<4>: 4 trees (1 spatial x 4 angular), 8 MPI ranks, case solve/grin-radial, sigma_s = 0, 3 moments
+cycle   elements        dofs  maxlev  balance  GMRES  lagged  moment-nodes   phi_L2_rel     I_L2_rel  max_nodal_err   time[s]
+    0       1024       16384       2        -     12     958            21    0.000e+00    0.000e+00      0.000e+00   0.00508
+    1      16384      262144       3        -     22   17080            85    0.000e+00    0.000e+00      0.000e+00    0.1015
+    2     262144     4194304       4        -     42  288790           341    0.000e+00    0.000e+00      0.000e+00     3.516
+
++------------------------------------------+------------------+------------+------------------+
+| Total wallclock time elapsed             |     3.599s     2 |     3.599s |       3.6s     0 |
+|                                          |                  |                               |
+| Section                      | no. calls |   min time  rank |   avg time |   max time  rank |
++------------------------------------------+------------------+------------+------------------+
+| assemble                     |         3 |    0.5534s     0 |    0.5534s |    0.5534s     0 |
+| estimate                     |         2 |  0.006156s     0 |  0.006156s |  0.006156s     0 |
+| output                       |         3 |  0.009778s     0 |  0.009778s |  0.009778s     0 |
+| refine: adapt + balance      |         2 |   0.03803s     0 |   0.03803s |   0.03803s     0 |
+| refine: mark                 |         2 | 1.167e-06s     0 | 1.167e-06s | 1.167e-06s     0 |
+| refine: transfer + partition |         2 |   0.01318s     0 |   0.01318s |   0.01318s     0 |
+| setup                        |         3 |   0.01603s     0 |   0.01603s |   0.01603s     0 |
+| solve                        |         3 |     2.839s     0 |     2.839s |     2.839s     0 |
+| sweep schedule               |         3 |    0.0279s     0 |    0.0279s |    0.0279s     0 |
++------------------------------------------+------------------+------------+------------------+
+transport sweeps (76): 1.09 s avg, 1.51 s max per rank, of which waiting for upstream ranks 0.174 s avg, 0.437 s max

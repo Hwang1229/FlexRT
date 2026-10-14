@@ -1,0 +1,22 @@
+# build directories
+build-*/
+**/build-*/
+CMakeFiles/
+CMakeCache.txt
+
+# large simulation output (regenerate with the run scripts / README commands)
+*.vtk
+*.vtu
+*.pvtu
+*.visit
+flux_grid-*.csv
+indicator_grid-*.csv
+slices-*.csv
+test-output/
+
+# OS / editor
+.DS_Store
+*.swp
+*~
+solution-*.csv
+*.eps

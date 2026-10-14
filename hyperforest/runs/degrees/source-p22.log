@@ -1,0 +1,33 @@
+2D space x 2D angle on hyperforest<4>: 4 trees (1 spatial x 4 angular), 8 MPI ranks, case solve/source, sigma_s = 0, 1 moments
+cycle   elements        dofs  maxlev  balance  GMRES  lagged  moment-nodes   phi_L2_rel     I_L2_rel  max_nodal_err   time[s]
+    0       1024       82944       2        -      1       0            21    9.535e-02    3.445e-01      0.000e+00   0.05977
+  ray effects (circles around the source):  r=0.15: l2 0.122, TV 1.46 (exact 0.103)  r=0.3: l2 0.132, TV 5.73 (exact 0.00739)  r=0.45: l2 0.085, TV 6.93 (exact 0.00173)
+    1       1984      160704       3        -      1       0            37    8.728e-02    3.164e-01      0.000e+00    0.2316
+  ray effects (circles around the source):  r=0.15: l2 0.133, TV 1.64 (exact 0.103)  r=0.3: l2 0.0597, TV 2.68 (exact 0.00739)  r=0.45: l2 0.0626, TV 5.47 (exact 0.00173)
+    2       3904      316224       3        -      1       0            69    7.921e-02    2.825e-01      0.000e+00    0.4466
+  ray effects (circles around the source):  r=0.15: l2 0.166, TV 3.48 (exact 0.103)  r=0.3: l2 0.0288, TV 1.86 (exact 0.00739)  r=0.45: l2 0.0253, TV 2.52 (exact 0.00173)
+    3       7744      627264       4        -      1       0           101    9.655e-02    2.489e-01      0.000e+00    0.7631
+  ray effects (circles around the source):  r=0.15: l2 0.0811, TV 2.45 (exact 0.103)  r=0.3: l2 0.0136, TV 0.998 (exact 0.00739)  r=0.45: l2 0.0118, TV 0.965 (exact 0.00173)
+    4      15454     1251774       4        -      1       0           181    7.285e-02    1.996e-01      0.000e+00     1.315
+  ray effects (circles around the source):  r=0.15: l2 0.0158, TV 0.966 (exact 0.103)  r=0.3: l2 0.00745, TV 0.965 (exact 0.00739)  r=0.45: l2 0.00348, TV 0.302 (exact 0.00173)
+    5      30649     2482569       5        -      1       0           421    4.916e-02    1.496e-01      0.000e+00     2.291
+  ray effects (circles around the source):  r=0.15: l2 0.016, TV 0.967 (exact 0.103)  r=0.3: l2 0.0125, TV 1.53 (exact 0.00739)  r=0.45: l2 0.00795, TV 1.11 (exact 0.00173)
+    6      62599     5070519       6        -      1       0           837    3.604e-02    1.168e-01      0.000e+00      4.17
+  ray effects (circles around the source):  r=0.15: l2 0.0113, TV 1.07 (exact 0.103)  r=0.3: l2 0.00953, TV 1.14 (exact 0.00739)  r=0.45: l2 0.0142, TV 2.29 (exact 0.00173)
+
++------------------------------------------+------------------+------------+------------------+
+| Total wallclock time elapsed             |     4.181s     4 |     4.187s |     4.232s     0 |
+|                                          |                  |                               |
+| Section                      | no. calls |   min time  rank |   avg time |   max time  rank |
++------------------------------------------+------------------+------------+------------------+
+| assemble                     |         7 |     2.775s     0 |     2.775s |     2.775s     0 |
+| estimate                     |         6 |     0.254s     0 |     0.254s |     0.254s     0 |
+| output                       |         7 |   0.01673s     0 |   0.01673s |   0.01673s     0 |
+| refine: adapt + balance      |         6 |   0.03414s     0 |   0.03414s |   0.03414s     0 |
+| refine: mark                 |         6 |  0.001573s     0 |  0.001573s |  0.001573s     0 |
+| refine: transfer + partition |         6 |    0.0565s     0 |    0.0565s |    0.0565s     0 |
+| setup                        |         7 |   0.02739s     0 |   0.02739s |   0.02739s     0 |
+| solve                        |         7 |    0.2015s     0 |    0.2015s |    0.2015s     0 |
+| sweep schedule               |         7 |  0.008203s     0 |  0.008204s |  0.008203s     0 |
++------------------------------------------+------------------+------------+------------------+
+transport sweeps (7): 0.0864 s avg, 0.0901 s max per rank, of which waiting for upstream ranks 4.5e-06 s avg, 7e-06 s max

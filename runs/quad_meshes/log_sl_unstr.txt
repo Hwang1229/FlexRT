@@ -1,0 +1,26 @@
+Mode space-angle, case searchlight, sigma_s = 0, phase iso (L = 0, 1 angular moments), mesh square_unstructured.msh, 12 threads
+cycle   slabs    x-cells       dofs   Lang    SI ||phi-phi_h||    relative   time[s]   lagged  GMRES
+    0       4        512       8192      0     1    3.3245e-03  3.5993e-01  0.006789      276     16
+    1      10       1676      26816      1     1    6.8476e-03  7.4137e-01   0.01171      630     30
+    2      22       4616      73856      2     1    1.6797e-03  1.8185e-01    0.0322     1074     32
+    3      31      10796     172736      3     1    4.2177e-04  4.5663e-02   0.06661     1480     32
+    4      43      33386     534176      4     1    1.0485e-04  1.1352e-02    0.2476     2415     33
+    5      70      89255    1428080      5     1    5.1078e-05  5.5300e-03    0.7574     2479     33
+    6     100     217622    3481952      5     1    2.2720e-05  2.4598e-03      2.18     2673     33
+    7     181     517673    8282768      6     1    1.0938e-05  1.1842e-03     7.168     7814     35
+(convergence history written to convergence_space-angle-square_unstructured.csv)
+
+
++---------------------------------------------+------------+------------+
+| Total wallclock time elapsed since start    |        11s |            |
+|                                             |            |            |
+| Section                         | no. calls |  wall time | % of total |
++---------------------------------+-----------+------------+------------+
+| error indicators                |         7 |    0.0628s |      0.57% |
+| moment mesh                     |         8 |     0.197s |       1.8% |
+| output                          |         8 |     0.227s |       2.1% |
+| refine                          |         7 |    0.0823s |      0.75% |
+| setup + assemble slabs          |         8 |      5.03s |        46% |
+| source iteration                |         8 |      5.08s |        46% |
++---------------------------------+-----------+------------+------------+
+

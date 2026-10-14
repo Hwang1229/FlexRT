@@ -1,0 +1,160 @@
+Cycle 0
+  square.msh not found: using an 8x8 mesh of the unit square
+Slab:	0	 Number of active cells:       64	 in space 	1	 in angle
+iteration:	0	res norm:	336262
+iteration:	1	res norm:	84852.5
+iteration:	2	res norm:	34178.6
+iteration:	3	res norm:	14012.5
+iteration:	4	res norm:	5726.27
+iteration:	5	res norm:	2323.09
+iteration:	6	res norm:	932.948
+iteration:	7	res norm:	369.658
+iteration:	8	res norm:	143.938
+iteration:	9	res norm:	54.8428
+iteration:	10	res norm:	20.3612
+iteration:	11	res norm:	7.33819
+iteration:	12	res norm:	2.55927
+iteration:	13	res norm:	0.861625
+iteration:	14	res norm:	0.279495
+iteration:	15	res norm:	0.087222
+iteration:	16	res norm:	0.0261504
+iteration:	17	res norm:	0.00752134
+iteration:	18	res norm:	0.00207154
+iteration:	19	res norm:	0.000545011
+iteration:	20	res norm:	0.000136496
+iteration:	21	res norm:	3.23795e-05
+iteration:	22	res norm:	7.22463e-06
+  Writing solution to <solution-2x2s-0-0.vtk5389762880.000000,	0.000000
+Cycle 1
+Slab:	0	 Number of active cells:       121	 in space 	1	 in angle
+iteration:	0	res norm:	430939
+iteration:	1	res norm:	104448
+iteration:	2	res norm:	38508.5
+iteration:	3	res norm:	14877.7
+iteration:	4	res norm:	5878.72
+iteration:	5	res norm:	2346.62
+iteration:	6	res norm:	936.419
+iteration:	7	res norm:	370.334
+iteration:	8	res norm:	144.171
+iteration:	9	res norm:	54.9472
+iteration:	10	res norm:	20.4058
+iteration:	11	res norm:	7.35432
+iteration:	12	res norm:	2.56367
+iteration:	13	res norm:	0.862165
+iteration:	14	res norm:	0.279183
+iteration:	15	res norm:	0.0869208
+iteration:	16	res norm:	0.0259878
+iteration:	17	res norm:	0.00745259
+iteration:	18	res norm:	0.00204703
+iteration:	19	res norm:	0.000537519
+iteration:	20	res norm:	0.000134568
+iteration:	21	res norm:	3.1993e-05
+iteration:	22	res norm:	7.18143e-06
+  Writing solution to <solution-2x2s-0-1.vtk5389762880.000000,	0.000000
+Cycle 2
+Slab:	0	 Number of active cells:       229	 in space 	1	 in angle
+iteration:	0	res norm:	574479
+iteration:	1	res norm:	133545
+iteration:	2	res norm:	44555.5
+iteration:	3	res norm:	15946.1
+iteration:	4	res norm:	6043.34
+iteration:	5	res norm:	2368.96
+iteration:	6	res norm:	939.156
+iteration:	7	res norm:	370.688
+iteration:	8	res norm:	144.243
+iteration:	9	res norm:	54.9725
+iteration:	10	res norm:	20.4156
+iteration:	11	res norm:	7.35752
+iteration:	12	res norm:	2.56435
+iteration:	13	res norm:	0.862118
+iteration:	14	res norm:	0.279037
+iteration:	15	res norm:	0.0868244
+iteration:	16	res norm:	0.0259424
+iteration:	17	res norm:	0.00743516
+iteration:	18	res norm:	0.00204139
+iteration:	19	res norm:	0.000536005
+iteration:	20	res norm:	0.000134262
+iteration:	21	res norm:	3.1968e-05
+iteration:	22	res norm:	7.19681e-06
+  Writing solution to <solution-2x2s-0-2.vtk5389762880.000000,	0.000000
+Cycle 3
+Slab:	0	 Number of active cells:       433	 in space 	1	 in angle
+iteration:	0	res norm:	820307
+iteration:	1	res norm:	191575
+iteration:	2	res norm:	70885.6
+iteration:	3	res norm:	28165.1
+iteration:	4	res norm:	11405.7
+iteration:	5	res norm:	4616.77
+iteration:	6	res norm:	1853.29
+iteration:	7	res norm:	734.404
+iteration:	8	res norm:	286.045
+iteration:	9	res norm:	108.991
+iteration:	10	res norm:	40.4246
+iteration:	11	res norm:	14.5252
+iteration:	12	res norm:	5.03475
+iteration:	13	res norm:	1.67777
+iteration:	14	res norm:	0.53615
+iteration:	15	res norm:	0.164022
+iteration:	16	res norm:	0.0479895
+iteration:	17	res norm:	0.0134217
+iteration:	18	res norm:	0.00358781
+iteration:	19	res norm:	0.000916737
+iteration:	20	res norm:	0.000223931
+iteration:	21	res norm:	5.2298e-05
+iteration:	22	res norm:	1.16773e-05
+iteration:	23	res norm:	2.49167e-06
+  Writing solution to <solution-2x2s-0-3.vtk5389762880.000000,	0.000000
+Cycle 4
+Slab:	0	 Number of active cells:       847	 in space 	1	 in angle
+iteration:	0	res norm:	1.11927e+06
+iteration:	1	res norm:	245158
+iteration:	2	res norm:	79866.7
+iteration:	3	res norm:	29383.9
+iteration:	4	res norm:	11544.4
+iteration:	5	res norm:	4630.35
+iteration:	6	res norm:	1854.46
+iteration:	7	res norm:	734.504
+iteration:	8	res norm:	286.059
+iteration:	9	res norm:	108.995
+iteration:	10	res norm:	40.426
+iteration:	11	res norm:	14.5255
+iteration:	12	res norm:	5.03471
+iteration:	13	res norm:	1.67767
+iteration:	14	res norm:	0.536078
+iteration:	15	res norm:	0.163986
+iteration:	16	res norm:	0.0479754
+iteration:	17	res norm:	0.0134173
+iteration:	18	res norm:	0.00358678
+iteration:	19	res norm:	0.000916638
+iteration:	20	res norm:	0.000223995
+iteration:	21	res norm:	5.23501e-05
+iteration:	22	res norm:	1.17024e-05
+iteration:	23	res norm:	2.50136e-06
+  Writing solution to <solution-2x2s-0-4.vtk5389762880.000000,	0.000000
+Cycle 5
+Slab:	0	 Number of active cells:       1624	 in space 	1	 in angle
+iteration:	0	res norm:	1.52864e+06
+iteration:	1	res norm:	371278
+iteration:	2	res norm:	135510
+iteration:	3	res norm:	53161.8
+iteration:	4	res norm:	21408.8
+iteration:	5	res norm:	8637.67
+iteration:	6	res norm:	3466.58
+iteration:	7	res norm:	1379.27
+iteration:	8	res norm:	541.457
+iteration:	9	res norm:	208.359
+iteration:	10	res norm:	78.0428
+iteration:	11	res norm:	28.2732
+iteration:	12	res norm:	9.8574
+iteration:	13	res norm:	3.29556
+iteration:	14	res norm:	1.05402
+iteration:	15	res norm:	0.322056
+iteration:	16	res norm:	0.0939533
+iteration:	17	res norm:	0.026168
+iteration:	18	res norm:	0.00696082
+iteration:	19	res norm:	0.00176952
+iteration:	20	res norm:	0.000430232
+iteration:	21	res norm:	0.000100137
+iteration:	22	res norm:	2.23329e-05
+iteration:	23	res norm:	4.777e-06
+  Writing solution to <solution-2x2s-0-5.vtk5389762880.000000,	0.000000

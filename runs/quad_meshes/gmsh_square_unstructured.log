@@ -1,0 +1,19 @@
+Info    : Running 'gmsh -2 -format msh2 square_unstructured.geo -o square_unstructured.msh' [Gmsh 4.13.1, 1 node, max. 1 thread]
+Info    : Started on Tue Oct 13 21:28:51 2026
+Info    : Reading 'square_unstructured.geo'...
+Info    : Done reading 'square_unstructured.geo'
+Info    : Meshing 1D...
+Info    : [  0%] Meshing curve 1 (Line)
+Info    : [ 30%] Meshing curve 2 (Line)
+Info    : [ 60%] Meshing curve 3 (Line)
+Info    : [ 80%] Meshing curve 4 (Line)
+Info    : Done meshing 1D (Wall 0.00208s, CPU 0.001797s)
+Info    : Meshing 2D...
+Info    : Meshing surface 1 (Plane, Delaunay)
+Info    : Blossom: 374 internal 44 closed
+Info    : Blossom recombination completed (Wall 0.00227271s, CPU 0.001816s): 128 quads, 0 triangles, 0 invalid quads, 0 quads with Q < 0.1, avg Q = 0.769974, min Q = 0.381161
+Info    : Done meshing 2D (Wall 0.00648425s, CPU 0.00508s)
+Info    : 151 nodes 176 elements
+Info    : Writing 'square_unstructured.msh'...
+Info    : Done writing 'square_unstructured.msh'
+Info    : Stopped on Tue Oct 13 21:28:51 2026 (From start: Wall 0.0219964s, CPU 0.049273s)

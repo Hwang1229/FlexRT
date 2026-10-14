@@ -1,0 +1,22 @@
+Mode equilibrium, case searchlight, sigma_s = 0.5, phase f2 (L = 7, 36 angular moments), mesh distorted:0.25, 12 threads
+cycle   slabs    x-cells       dofs   Lang    SI      max|I-1|               time[s]   lagged  GMRES
+    0       4        256       4096      0    15    3.3124e-11         nan   0.02541      124     14
+    1      10       1285      20560      1     1    6.2700e-12         nan   0.03451      475     15
+    2      25       7609     121744      2     1    1.1688e-12         nan    0.2003     2336     31
+    3      10       1285      20560      1     1    2.3004e-13         nan   0.04415      475     15
+    4      25       7591     121456      2     1    5.5289e-14         nan    0.2015     2270     31
+(convergence history written to convergence_equilibrium-f2-distorted_0.25.csv)
+
+
++---------------------------------------------+------------+------------+
+| Total wallclock time elapsed since start    |     0.517s |            |
+|                                             |            |            |
+| Section                         | no. calls |  wall time | % of total |
++---------------------------------+-----------+------------+------------+
+| moment mesh                     |         5 |    0.0303s |       5.9% |
+| output                          |         5 |   0.00845s |       1.6% |
+| refine                          |         4 |   0.00775s |       1.5% |
+| setup + assemble slabs          |         5 |     0.365s |        71% |
+| source iteration                |         5 |     0.102s |        20% |
++---------------------------------+-----------+------------+------------+
+

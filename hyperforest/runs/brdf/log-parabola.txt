@@ -1,0 +1,48 @@
+2D space x 2D angle on hyperforest<4>: 1552 trees (388 spatial x 4 angular), 8 MPI ranks, case solve/parabola, sigma_s = 0, 1 moments
+cycle   elements        dofs  maxlev  balance  GMRES  lagged  moment-nodes   phi_L2_rel     I_L2_rel  max_nodal_err   time[s]
+    0       1552       24832       0        -     24    1056           388    0.000e+00    1.068e+00      0.000e+00   0.03406
+    1       3097       49552       1        -     22    1444           516    0.000e+00    8.911e-01      0.000e+00   0.08108
+    2       6187       98992       1        -     26    2595           760    0.000e+00    7.514e-01      0.000e+00     0.167
+    3      12367      197872       2        -     25    4481          1432    0.000e+00    6.258e-01      0.000e+00    0.3167
+    4      24727      395632       2        -     24    8248          2436    0.000e+00    4.469e-01      0.000e+00    0.6225
+    5      49447      791152       2        -     20   14074          3864    0.000e+00    3.478e-01      0.000e+00     1.151
+    6      98902     1582432       3        -     24   25731          6100    0.000e+00    2.687e-01      0.000e+00     2.877
+    7     197992     3167872       3        -     25   47647          8996    0.000e+00    2.271e-01      0.000e+00     6.136
+    8     396337     6341392       4        -     25   86486         13624    0.000e+00    1.541e-01      0.000e+00     12.39
+    9     793387    12694192       4        -     23  136399         24932    0.000e+00    1.104e-01      0.000e+00     28.24
+   10    1590112    25441792       4        -     25  229307         37160    0.000e+00    9.698e-02      0.000e+00     106.6
+
++------------------------------------------+------------------+------------+------------------+
+| Total wallclock time elapsed             |     106.9s     0 |       109s |     109.3s     5 |
+|                                          |                  |                               |
+| Section                      | no. calls |   min time  rank |   avg time |   max time  rank |
++------------------------------------------+------------------+------------+------------------+
+| assemble                     |        11 |     6.126s     0 |     6.126s |     6.126s     0 |
+| estimate                     |        10 |    0.9183s     0 |    0.9183s |    0.9183s     0 |
+| output                       |        11 |    0.6816s     0 |    0.6816s |    0.6816s     0 |
+| refine: adapt + balance      |        10 |    0.9614s     0 |    0.9614s |    0.9614s     0 |
+| refine: mark                 |        10 |   0.05799s     0 |   0.05799s |   0.05799s     0 |
+| refine: transfer + partition |        10 |    0.2449s     0 |    0.2449s |    0.2449s     0 |
+| setup                        |        11 |     1.395s     0 |     1.395s |     1.395s     0 |
+| solve                        |        11 |     91.82s     0 |     91.82s |     91.82s     0 |
+| sweep schedule               |        11 |     2.057s     0 |     2.057s |     2.057s     0 |
++------------------------------------------+------------------+------------+------------------+
+transport sweeps (263): 28.4 s avg, 33.5 s max per rank, of which waiting for upstream ranks 8.59 s avg, 15 s max
+      110.70 real       303.40 user       162.37 sys
+          1444249600  maximum resident set size
+                   0  average shared memory size
+                   0  average unshared data size
+                   0  average unshared stack size
+            20011983  page reclaims
+                2231  page faults
+                   0  swaps
+                   0  block input operations
+                   0  block output operations
+                 600  messages sent
+                 600  messages received
+                   1  signals received
+              155511  voluntary context switches
+             5261699  involuntary context switches
+            39586283  instructions retired
+            24509243  cycles elapsed
+             2490824  peak memory footprint

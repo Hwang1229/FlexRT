@@ -1,0 +1,54 @@
+Cycle 0
+  Number of active cells:       64
+  Number of degrees of freedom: 512
+  Solver converged in 1 iterations (transport sweep, 8 wavefronts).
+  Writing solution to <solution-0.vtk>
+  L-infinity norm: 0.999801
+  Writing slice at mu=-0.5 to <slice-mu-0.500000-cycle0.vtk>
+  Writing slice at mu=0 to <slice-mu0.000000-cycle0.vtk>
+  Writing slice at mu=0.5 to <slice-mu0.500000-cycle0.vtk>
+Cycle 1
+  Number of active cells:       204
+  Number of degrees of freedom: 1632
+  Solver converged in 1 iterations (transport sweep, 14 wavefronts).
+  Writing solution to <solution-1.vtk>
+  L-infinity norm: 1.00008
+  Writing slice at mu=-0.5 to <slice-mu-0.500000-cycle1.vtk>
+  Writing slice at mu=0 to <slice-mu0.000000-cycle1.vtk>
+  Writing slice at mu=0.5 to <slice-mu0.500000-cycle1.vtk>
+Cycle 2
+  Number of active cells:       680
+  Number of degrees of freedom: 5440
+  Solver converged in 1 iterations (transport sweep, 22 wavefronts).
+  Writing solution to <solution-2.vtk>
+  L-infinity norm: 1.00156
+  Writing slice at mu=-0.5 to <slice-mu-0.500000-cycle2.vtk>
+  Writing slice at mu=0 to <slice-mu0.000000-cycle2.vtk>
+  Writing slice at mu=0.5 to <slice-mu0.500000-cycle2.vtk>
+Cycle 3
+  Number of active cells:       2136
+  Number of degrees of freedom: 17088
+  Solver converged in 1 iterations (transport sweep, 45 wavefronts).
+  Writing solution to <solution-3.vtk>
+  L-infinity norm: 1.0011
+  Writing slice at mu=-0.5 to <slice-mu-0.500000-cycle3.vtk>
+  Writing slice at mu=0 to <slice-mu0.000000-cycle3.vtk>
+  Writing slice at mu=0.5 to <slice-mu0.500000-cycle3.vtk>
+Cycle 4
+  Number of active cells:       6728
+  Number of degrees of freedom: 53824
+  Solver converged in 1 iterations (transport sweep, 86 wavefronts).
+  Writing solution to <solution-4.vtk>
+  L-infinity norm: 1.00405
+  Writing slice at mu=-0.5 to <slice-mu-0.500000-cycle4.vtk>
+  Writing slice at mu=0 to <slice-mu0.000000-cycle4.vtk>
+  Writing slice at mu=0.5 to <slice-mu0.500000-cycle4.vtk>
+Cycle 5
+  Number of active cells:       21036
+  Number of degrees of freedom: 168288
+  Solver converged in 1 iterations (transport sweep, 145 wavefronts).
+  Writing solution to <solution-5.vtk>
+  L-infinity norm: 1.00329
+  Writing slice at mu=-0.5 to <slice-mu-0.500000-cycle5.vtk>
+  Writing slice at mu=0 to <slice-mu0.000000-cycle5.vtk>
+  Writing slice at mu=0.5 to <slice-mu0.500000-cycle5.vtk>

@@ -1,0 +1,25 @@
+Mode space-angle, case slab, sigma_s = 0.5, phase hg:0.7:12 (L = 12, 91 angular moments), 12 threads
+cycle   slabs    x-cells       dofs   Lang    SI ||phi-phi_h||    relative   time[s]
+    0       4        256       4096      0    15    8.0334e-02  2.1353e-02  0.007784
+    1       7        748      11968      1    12    5.7626e-02  1.5317e-02   0.01167
+    2      16       1588      25408      1    11    2.3876e-02  6.3464e-03   0.02612
+    3      31       3877      62032      2    11    1.9786e-02  5.2592e-03   0.04394
+    4      52      10756     172096      3    11    1.0865e-02  2.8879e-03    0.1036
+    5     103      37612     601792      4     9    9.2524e-03  2.4594e-03    0.2532
+    6     148      96727    1547632      4    12    4.5826e-03  1.2181e-03    0.6046
+(convergence history written to convergence_space-angle-slab-sigma0.5-hg_0.7_12.csv)
+
+
++---------------------------------------------+------------+------------+
+| Total wallclock time elapsed since start    |      1.08s |            |
+|                                             |            |            |
+| Section                         | no. calls |  wall time | % of total |
++---------------------------------+-----------+------------+------------+
+| error indicators                |         6 |    0.0311s |       2.9% |
+| moment mesh                     |         7 |    0.0587s |       5.5% |
+| output                          |         7 |    0.0192s |       1.8% |
+| refine                          |         6 |    0.0117s |       1.1% |
+| setup + assemble slabs          |         7 |     0.528s |        49% |
+| source iteration                |         7 |     0.419s |        39% |
++---------------------------------+-----------+------------+------------+
+

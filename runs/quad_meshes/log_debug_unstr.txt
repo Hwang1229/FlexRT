@@ -1,0 +1,21 @@
+Mode space-angle, case searchlight, sigma_s = 0, phase iso (L = 0, 1 angular moments), mesh square_unstructured.msh, 12 threads
+cycle   slabs    x-cells       dofs   Lang    SI ||phi-phi_h||    relative   time[s]   lagged  GMRES
+    0       4        512       8192      0     1    3.3245e-03  3.5993e-01   0.02909      276     16
+    1      10       1676      26816      1     1    6.8476e-03  7.4137e-01   0.04788      630     30
+    2      22       4616      73856      2     1    1.6797e-03  1.8185e-01    0.1194     1074     32
+(convergence history written to convergence_space-angle-square_unstructured.csv)
+
+
++---------------------------------------------+------------+------------+
+| Total wallclock time elapsed since start    |     0.314s |            |
+|                                             |            |            |
+| Section                         | no. calls |  wall time | % of total |
++---------------------------------+-----------+------------+------------+
+| error indicators                |         2 |   0.00218s |      0.69% |
+| moment mesh                     |         3 |   0.00446s |       1.4% |
+| output                          |         3 |    0.0121s |       3.9% |
+| refine                          |         2 |    0.0015s |      0.48% |
+| setup + assemble slabs          |         3 |     0.153s |        49% |
+| source iteration                |         3 |    0.0318s |        10% |
++---------------------------------+-----------+------------+------------+
+

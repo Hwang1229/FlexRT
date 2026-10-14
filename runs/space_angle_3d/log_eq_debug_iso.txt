@@ -1,0 +1,21 @@
+3D space x 2D angle, mode equilibrium, case searchlight, sigma_s = 0.5, phase iso (L = 0, 1 angular moments), mesh square, 12 threads
+cycle   slabs    x-cells       dofs   Lang    SI      max|I-1|               time[s]   lagged  GMRES
+    0       8       4096     131072      0    15    1.8004e-11         nan    0.9073        0      0
+    1      20      34138    1092416      1     1    3.3169e-12         nan     7.155        0      0
+    2      47     342270   10952640      2     1    1.7036e-12         nan     69.18        0      0
+    3      20      34138    1092416      1     1    5.4345e-13         nan     8.039        0      0
+(convergence history written to convergence_equilibrium-3d.csv)
+
+
++---------------------------------------------+------------+------------+
+| Total wallclock time elapsed since start    |      85.7s |            |
+|                                             |            |            |
+| Section                         | no. calls |  wall time | % of total |
++---------------------------------+-----------+------------+------------+
+| moment mesh                     |         4 |      1.43s |       1.7% |
+| output                          |         4 |     0.331s |      0.39% |
+| refine                          |         3 |     0.357s |      0.42% |
+| setup + assemble slabs          |         4 |        83s |        97% |
+| source iteration                |         4 |     0.449s |      0.52% |
++---------------------------------+-----------+------------+------------+
+

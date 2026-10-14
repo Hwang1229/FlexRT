@@ -1,0 +1,5 @@
+cycle,n_slabs,n_spatial_cells,n_dofs,max_angular_level,source_iterations,error,relative_error,wall_time
+0,1024,65536,1048576,4,16,nan,nan,0.873080208
+1,1024,131074,2097184,4,11,nan,nan,1.036813708
+2,1024,262789,4204624,4,9,nan,nan,2.210529459
+3,1024,527470,8439520,4,8,nan,nan,5.7122135

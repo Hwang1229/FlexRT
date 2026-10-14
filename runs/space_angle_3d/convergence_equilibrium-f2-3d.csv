@@ -1,0 +1,5 @@
+cycle,n_slabs,n_spatial_cells,n_dofs,max_angular_level,source_iterations,error,relative_error,wall_time,lagged_couplings,max_gmres_steps
+0,8,4096,131072,0,13,1.572719732e-11,nan,1.037599458,0,0
+1,20,34138,1092416,1,1,2.265077015e-12,nan,7.852201625,0,0
+2,47,342270,10952640,2,1,3.022027073e-13,nan,74.48714921,0,0
+3,20,34138,1092416,1,1,1.345590306e-13,nan,9.36201075,0,0

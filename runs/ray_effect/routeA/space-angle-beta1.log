@@ -1,0 +1,36 @@
+2D space x 2D angle, mode space-angle, case source, sigma_s = 0, phase iso (L = 0, 1 angular moments), mesh square, 12 threads
+cycle   slabs    x-cells       dofs   Lang    SI ||phi-phi_h||    relative   time[s]   lagged  GMRES
+    0       4        256       4096      0     1    3.6334e-03  2.5239e-01  0.002165        0      0
+  ray effects (circles around the source):  r=0.15: l2 0.305, TV 8.62 (exact 0.103)  r=0.3: l2 0.341, TV 8.67 (exact 0.00739)  r=0.45: l2 0.858, TV 42.5 (exact 0.00173)
+    1       7        826      13216      1     1    3.9989e-03  2.7778e-01  0.004857        0      0
+  ray effects (circles around the source):  r=0.15: l2 0.135, TV 6.09 (exact 0.103)  r=0.3: l2 0.652, TV 25.5 (exact 0.00739)  r=0.45: l2 1, TV 57 (exact 0.00173)
+    2      13       2488      39808      1     1    2.8000e-03  1.9450e-01  0.009802        0      0
+  ray effects (circles around the source):  r=0.15: l2 0.125, TV 4.88 (exact 0.103)  r=0.3: l2 0.421, TV 20.1 (exact 0.00739)  r=0.45: l2 0.704, TV 48.4 (exact 0.00173)
+    3      19       6202      99232      2     1    1.7763e-03  1.2339e-01   0.03047        0      0
+  ray effects (circles around the source):  r=0.15: l2 0.0443, TV 3.6 (exact 0.103)  r=0.3: l2 0.225, TV 16.3 (exact 0.00739)  r=0.45: l2 0.491, TV 43.4 (exact 0.00173)
+    4      34      14692     235072      2     1    1.3754e-03  9.5540e-02    0.0422        0      0
+  ray effects (circles around the source):  r=0.15: l2 0.0423, TV 3.31 (exact 0.103)  r=0.3: l2 0.179, TV 13.4 (exact 0.00739)  r=0.45: l2 0.374, TV 28 (exact 0.00173)
+    5      61      34957     559312      2     1    6.8032e-04  4.7258e-02    0.1032        0      0
+  ray effects (circles around the source):  r=0.15: l2 0.0236, TV 2.97 (exact 0.103)  r=0.3: l2 0.0663, TV 9.36 (exact 0.00739)  r=0.45: l2 0.18, TV 21.7 (exact 0.00173)
+    6     100      87445    1399120      3     1    5.6524e-04  3.9264e-02    0.2419        0      0
+  ray effects (circles around the source):  r=0.15: l2 0.0196, TV 2.42 (exact 0.103)  r=0.3: l2 0.0509, TV 8.41 (exact 0.00739)  r=0.45: l2 0.155, TV 20.1 (exact 0.00173)
+    7     181     197227    3155632      3     1    3.4888e-04  2.4235e-02    0.5299        0      0
+  ray effects (circles around the source):  r=0.15: l2 0.0126, TV 1.67 (exact 0.103)  r=0.3: l2 0.0333, TV 5.2 (exact 0.00739)  r=0.45: l2 0.0809, TV 11.3 (exact 0.00173)
+    8     256     487858    7805728      3     1    2.6568e-04  1.8456e-02     1.377        0      0
+  ray effects (circles around the source):  r=0.15: l2 0.00983, TV 1.77 (exact 0.103)  r=0.3: l2 0.0288, TV 7 (exact 0.00739)  r=0.45: l2 0.0587, TV 12.9 (exact 0.00173)
+(convergence history written to convergence_space-angle-source-beta1.csv)
+
+
++---------------------------------------------+------------+------------+
+| Total wallclock time elapsed since start    |      5.78s |            |
+|                                             |            |            |
+| Section                         | no. calls |  wall time | % of total |
++---------------------------------+-----------+------------+------------+
+| error indicators                |         8 |    0.0536s |      0.93% |
+| moment mesh                     |         9 |     0.583s |        10% |
+| output                          |         9 |     0.108s |       1.9% |
+| refine                          |         8 |     0.043s |      0.75% |
+| setup + assemble slabs          |         9 |       1.6s |        28% |
+| source iteration                |         9 |    0.0472s |      0.82% |
++---------------------------------+-----------+------------+------------+
+

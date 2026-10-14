@@ -1,0 +1,28 @@
+2D space x 2D angle, mode space-only, case source, sigma_s = 0, phase iso (L = 0, 1 angular moments), mesh square, 12 threads
+cycle   slabs    x-cells       dofs   Lang    SI ||phi-phi_h||    relative   time[s]   lagged  GMRES
+    0    1024      65536    1048576      4     1    2.7530e-03  1.4659e-01    0.1814        0      0
+  ray effects (circles around the source):  r=0.15: l2 0.24, TV 6.62 (exact 0.0776)  r=0.3: l2 0.121, TV 6.69 (exact 0.0045)  r=0.45: l2 0.0947, TV 6.33 (exact 0.000878)
+    1    1024     131074    2097184      4     1    1.0008e-03  5.3288e-02    0.2851        0      0
+  ray effects (circles around the source):  r=0.15: l2 0.0421, TV 0.726 (exact 0.0776)  r=0.3: l2 0.0316, TV 0.342 (exact 0.0045)  r=0.45: l2 0.0333, TV 0.3 (exact 0.000878)
+    2    1024     260446    4167136      4     1    7.0895e-04  3.7750e-02    0.5323        0      0
+  ray effects (circles around the source):  r=0.15: l2 0.0329, TV 0.525 (exact 0.0776)  r=0.3: l2 0.0332, TV 0.521 (exact 0.0045)  r=0.45: l2 0.0327, TV 0.835 (exact 0.000878)
+    3    1024     523432    8374912      4     1    6.5709e-04  3.4988e-02     1.128        0      0
+  ray effects (circles around the source):  r=0.15: l2 0.0331, TV 0.59 (exact 0.0776)  r=0.3: l2 0.0334, TV 1.33 (exact 0.0045)  r=0.45: l2 0.0336, TV 2.84 (exact 0.000878)
+    4    1024    1069810   17116960      4     1    6.4245e-04  3.4209e-02     2.963        0      0
+  ray effects (circles around the source):  r=0.15: l2 0.0335, TV 0.668 (exact 0.0776)  r=0.3: l2 0.0337, TV 2.04 (exact 0.0045)  r=0.45: l2 0.0353, TV 4.59 (exact 0.000878)
+(convergence history written to convergence_space-only-source-beta0.001-L4.csv)
+
+
++---------------------------------------------+------------+------------+
+| Total wallclock time elapsed since start    |      28.6s |            |
+|                                             |            |            |
+| Section                         | no. calls |  wall time | % of total |
++---------------------------------+-----------+------------+------------+
+| error indicators                |         4 |    0.0271s |         0% |
+| moment mesh                     |         5 |      1.13s |       3.9% |
+| output                          |         5 |    0.0649s |      0.23% |
+| refine                          |         4 |    0.0691s |      0.24% |
+| setup + assemble slabs          |         5 |       3.7s |        13% |
+| source iteration                |         5 |    0.0925s |      0.32% |
++---------------------------------+-----------+------------+------------+
+

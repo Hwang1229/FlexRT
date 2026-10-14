@@ -1,0 +1,5 @@
+cycle,n_spatial_cells,n_hyper_elements,n_dofs,max_angular_level,mean_angular_cells,source_iterations,error,relative_error,wall_time,lagged_couplings,max_gmres_steps
+0,512,4096,131072,0,8,1,5.972999872e-14,nan,0.128128667,0,0
+1,1695,33285,1065120,1,19.63716814,1,1.547650896e-13,nan,1.098920417,0,0
+2,7057,283628,9076096,2,40.19101601,1,1.834088437e-13,nan,9.547785292,0,0
+3,1611,54756,1752192,2,33.98882682,1,1.403321903e-13,nan,1.974186584,0,0

@@ -1,0 +1,28 @@
+route B (angular tree per spatial cell): 2D space x 2D angle, mode space-only, case source, sigma_s = 0, phase iso (L = 0, 1 angular moments), mesh square, 12 threads
+cycle   x-cells      hyper       dofs  Lang     |T|   SI ||phi-phi_h||    relative   time[s]   lagged  GMRES
+    0        64      65536    1048576     41.02e+03    1    2.7530e-03  1.4659e-01    0.1514        0      0
+  ray effects (circles around the source):  r=0.15: l2 0.24, TV 6.62 (exact 0.0776)  r=0.3: l2 0.121, TV 6.69 (exact 0.0045)  r=0.45: l2 0.0947, TV 6.33 (exact 0.000878)
+    1       130     133120    2129920     41.02e+03    1    1.0623e-03  5.6567e-02    0.2929        0      0
+  ray effects (circles around the source):  r=0.15: l2 0.0424, TV 0.751 (exact 0.0776)  r=0.3: l2 0.0356, TV 1.16 (exact 0.0045)  r=0.45: l2 0.0683, TV 6.09 (exact 0.000878)
+    2       262     268288    4292608     41.02e+03    1    7.2808e-04  3.8768e-02    0.6046        0      0
+  ray effects (circles around the source):  r=0.15: l2 0.0388, TV 1.02 (exact 0.0776)  r=0.3: l2 0.0331, TV 0.89 (exact 0.0045)  r=0.45: l2 0.0325, TV 1.38 (exact 0.000878)
+    3       526     538624    8617984     41.02e+03    1    7.0403e-04  3.7488e-02     1.206        0      0
+  ray effects (circles around the source):  r=0.15: l2 0.0321, TV 0.348 (exact 0.0776)  r=0.3: l2 0.0329, TV 0.291 (exact 0.0045)  r=0.45: l2 0.0347, TV 2.18 (exact 0.000878)
+    4      1054    1079296   17268736     41.02e+03    1    6.5978e-04  3.5132e-02     2.211        0      0
+  ray effects (circles around the source):  r=0.15: l2 0.0327, TV 0.728 (exact 0.0776)  r=0.3: l2 0.033, TV 0.382 (exact 0.0045)  r=0.45: l2 0.0333, TV 0.337 (exact 0.000878)
+(convergence history written to convergence_B-space-only-source-beta0.001-L4.csv)
+
+
++---------------------------------------------+------------+------------+
+| Total wallclock time elapsed since start    |      5.05s |            |
+|                                             |            |            |
+| Section                         | no. calls |  wall time | % of total |
++---------------------------------+-----------+------------+------------+
+| assemble + sweep setup          |         5 |       4.2s |        83% |
+| error indicators                |         4 |    0.0539s |       1.1% |
+| output                          |         5 |     0.016s |      0.32% |
+| refine                          |         4 |     0.128s |       2.5% |
+| setup                           |         5 |     0.107s |       2.1% |
+| source iteration                |         5 |    0.0804s |       1.6% |
++---------------------------------+-----------+------------+------------+
+

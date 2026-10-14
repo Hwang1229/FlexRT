@@ -1,0 +1,20 @@
+Info    : Running 'gmsh -2 -format msh2 square_with_hole.geo -o square_with_hole.msh' [Gmsh 4.13.1, 1 node, max. 1 thread]
+Info    : Started on Tue Oct 13 21:27:56 2026
+Info    : Reading 'square_with_hole.geo'...
+Info    : Done reading 'square_with_hole.geo'
+Info    : Meshing 1D...
+Info    : [  0%] Meshing curve 1 (Line)
+Info    : [ 30%] Meshing curve 2 (Line)
+Info    : [ 50%] Meshing curve 3 (Line)
+Info    : [ 70%] Meshing curve 4 (Line)
+Info    : [ 90%] Meshing curve 5 (Ellipse)
+Info    : Done meshing 1D (Wall 0.000175292s, CPU 0.000139s)
+Info    : Meshing 2D...
+Info    : Meshing surface 3 (Plane, Frontal-Delaunay for Quads)
+Info    : Blossom: 468 internal 71 closed
+Info    : Blossom recombination completed (Wall 0.00167188s, CPU 0.001643s): 166 quads, 0 triangles, 0 invalid quads, 0 quads with Q < 0.1, avg Q = 0.857668, min Q = 0.466794
+Info    : Done meshing 2D (Wall 0.00419704s, CPU 0.004043s)
+Info    : 202 nodes 243 elements
+Info    : Writing 'square_with_hole.msh'...
+Info    : Done writing 'square_with_hole.msh'
+Info    : Stopped on Tue Oct 13 21:27:56 2026 (From start: Wall 0.00813363s, CPU 0.041051s)

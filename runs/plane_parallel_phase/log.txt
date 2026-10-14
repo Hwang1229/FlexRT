@@ -1,0 +1,180 @@
+Running with 8 threads
+Generating fine-mesh reference solution (10 global refinements)...
+[reference] Number of active cells: 1048576
+[reference] Number of degrees of freedom: 4194304
+  Solver converged in 13 iterations (transport sweep, 1024 wavefronts).
+
+
++---------------------------------------------+------------+------------+
+| Total wallclock time elapsed since start    |       2.2s |            |
+|                                             |            |            |
+| Section                         | no. calls |  wall time | % of total |
++---------------------------------+-----------+------------+------------+
+| assemble scattering             |         1 |    0.0659s |         3% |
+| assemble transport              |         1 |     0.717s |        33% |
+| setup (dofs + sparsity)         |         1 |     0.464s |        21% |
+| solve                           |         1 |     0.725s |        33% |
++---------------------------------+-----------+------------+------------+
+
+[reference] h_min = 0.00218366  (reference-solution generation complete)
+[amr] Cycle 0
+  Number of active cells:       64
+  Number of degrees of freedom: 256
+  Solver converged in 12 iterations (transport sweep, 8 wavefronts).
+  Writing solution to <solution-amr-cycle0.vtk>
+  L-infinity norm: 0.939897
+  CSV output written to <solution-amr-cycle0.csv>
+  h_min:                        0.279508
+  L2 error (vs. reference):     0.06252
+[amr] Cycle 1
+  Number of active cells:       121
+  Number of degrees of freedom: 484
+  Solver converged in 12 iterations (transport sweep, 13 wavefronts).
+  Writing solution to <solution-amr-cycle1.vtk>
+  L-infinity norm: 0.971747
+  CSV output written to <solution-amr-cycle1.csv>
+  h_min:                        0.139754
+  L2 error (vs. reference):     0.0261486
+[amr] Cycle 2
+  Number of active cells:       232
+  Number of degrees of freedom: 928
+  Solver converged in 12 iterations (transport sweep, 23 wavefronts).
+  Writing solution to <solution-amr-cycle2.vtk>
+  L-infinity norm: 0.98633
+  CSV output written to <solution-amr-cycle2.csv>
+  h_min:                        0.0698771
+  L2 error (vs. reference):     0.0129287
+[amr] Cycle 3
+  Number of active cells:       457
+  Number of degrees of freedom: 1828
+  Solver converged in 11 iterations (transport sweep, 41 wavefronts).
+  Writing solution to <solution-amr-cycle3.vtk>
+  L-infinity norm: 0.99328
+  CSV output written to <solution-amr-cycle3.csv>
+  h_min:                        0.0349386
+  L2 error (vs. reference):     0.00501379
+[amr] Cycle 4
+  Number of active cells:       889
+  Number of degrees of freedom: 3556
+  Solver converged in 11 iterations (transport sweep, 80 wavefronts).
+  Writing solution to <solution-amr-cycle4.vtk>
+  L-infinity norm: 0.994034
+  CSV output written to <solution-amr-cycle4.csv>
+  h_min:                        0.0174693
+  L2 error (vs. reference):     0.00260542
+[amr] Cycle 5
+  Number of active cells:       1699
+  Number of degrees of freedom: 6796
+  Solver converged in 12 iterations (transport sweep, 127 wavefronts).
+  Writing solution to <solution-amr-cycle5.vtk>
+  L-infinity norm: 0.994643
+  CSV output written to <solution-amr-cycle5.csv>
+  h_min:                        0.00873464
+  L2 error (vs. reference):     0.00112826
+
+=== Convergence summary [amr] (written to convergence_table_amr.csv) ===
+  Cycle      N_active        DoFs         h_min        L2_error        Rate
+      0            64         256    2.7951e-01      6.2520e-02          --
+      1           121         484    1.3975e-01      2.6149e-02       1.369
+      2           232         928    6.9877e-02      1.2929e-02       1.082
+      3           457        1828    3.4939e-02      5.0138e-03       1.397
+      4           889        3556    1.7469e-02      2.6054e-03       0.984
+      5          1699        6796    8.7346e-03      1.1283e-03       1.292
+(Rows marked 'unreliable' were within a factor of 2 of the reference mesh's resolution.)
+(Compare the 'Rate' column above to the theoretical O(N^-3/2) rate of Eq. (22); do not assume they match.)
+
+
++---------------------------------------------+------------+------------+
+| Total wallclock time elapsed since start    |      1.03s |            |
+|                                             |            |            |
+| Section                         | no. calls |  wall time | % of total |
++---------------------------------+-----------+------------+------------+
+| L2 error vs. reference          |         6 |     0.948s |        92% |
+| assemble scattering             |         6 |  0.000426s |         0% |
+| assemble transport              |         6 |   0.00348s |      0.34% |
+| output                          |         6 |     0.043s |       4.2% |
+| refine                          |         5 |    0.0145s |       1.4% |
+| setup (dofs + sparsity)         |         6 |    0.0024s |      0.23% |
+| solve                           |         6 |    0.0168s |       1.6% |
++---------------------------------+-----------+------------+------------+
+
+[uniform] Cycle 0
+  Number of active cells:       64
+  Number of degrees of freedom: 256
+  Solver converged in 12 iterations (transport sweep, 8 wavefronts).
+  Writing solution to <solution-uniform-cycle0.vtk>
+  L-infinity norm: 0.939897
+  CSV output written to <solution-uniform-cycle0.csv>
+  h_min:                        0.279508
+  L2 error (vs. reference):     0.06252
+[uniform] Cycle 1
+  Number of active cells:       256
+  Number of degrees of freedom: 1024
+  Solver converged in 12 iterations (transport sweep, 16 wavefronts).
+  Writing solution to <solution-uniform-cycle1.vtk>
+  L-infinity norm: 0.971747
+  CSV output written to <solution-uniform-cycle1.csv>
+  h_min:                        0.139754
+  L2 error (vs. reference):     0.0230348
+[uniform] Cycle 2
+  Number of active cells:       1024
+  Number of degrees of freedom: 4096
+  Solver converged in 12 iterations (transport sweep, 32 wavefronts).
+  Writing solution to <solution-uniform-cycle2.vtk>
+  L-infinity norm: 0.98633
+  CSV output written to <solution-uniform-cycle2.csv>
+  h_min:                        0.0698771
+  L2 error (vs. reference):     0.00840617
+[uniform] Cycle 3
+  Number of active cells:       4096
+  Number of degrees of freedom: 16384
+  Solver converged in 12 iterations (transport sweep, 64 wavefronts).
+  Writing solution to <solution-uniform-cycle3.vtk>
+  L-infinity norm: 0.99328
+  CSV output written to <solution-uniform-cycle3.csv>
+  h_min:                        0.0349386
+  L2 error (vs. reference):     0.00220484
+[uniform] Cycle 4
+  Number of active cells:       16384
+  Number of degrees of freedom: 65536
+  Solver converged in 12 iterations (transport sweep, 128 wavefronts).
+  Writing solution to <solution-uniform-cycle4.vtk>
+  L-infinity norm: 0.996669
+  CSV output written to <solution-uniform-cycle4.csv>
+  h_min:                        0.0174693
+  L2 error (vs. reference):     0.00058093
+[uniform] Cycle 5
+  Number of active cells:       65536
+  Number of degrees of freedom: 262144
+  Solver converged in 12 iterations (transport sweep, 256 wavefronts).
+  Writing solution to <solution-uniform-cycle5.vtk>
+  L-infinity norm: 0.998342
+  CSV output written to <solution-uniform-cycle5.csv>
+  h_min:                        0.00873464
+  L2 error (vs. reference):     0.000151193
+
+=== Convergence summary [uniform] (written to convergence_table_uniform.csv) ===
+  Cycle      N_active        DoFs         h_min        L2_error        Rate
+      0            64         256    2.7951e-01      6.2520e-02          --
+      1           256        1024    1.3975e-01      2.3035e-02       0.720
+      2          1024        4096    6.9877e-02      8.4062e-03       0.727
+      3          4096       16384    3.4939e-02      2.2048e-03       0.965
+      4         16384       65536    1.7469e-02      5.8093e-04       0.962
+      5         65536      262144    8.7346e-03      1.5119e-04       0.971
+(Rows marked 'unreliable' were within a factor of 2 of the reference mesh's resolution.)
+(Compare the 'Rate' column above to the theoretical O(N^-3/2) rate of Eq. (22); do not assume they match.)
+
+
++---------------------------------------------+------------+------------+
+| Total wallclock time elapsed since start    |      2.17s |            |
+|                                             |            |            |
+| Section                         | no. calls |  wall time | % of total |
++---------------------------------+-----------+------------+------------+
+| L2 error vs. reference          |         6 |     0.966s |        45% |
+| assemble scattering             |         6 |   0.00604s |      0.28% |
+| assemble transport              |         6 |      0.06s |       2.8% |
+| output                          |         6 |      1.02s |        47% |
+| setup (dofs + sparsity)         |         6 |    0.0378s |       1.7% |
+| solve                           |         6 |    0.0677s |       3.1% |
++---------------------------------+-----------+------------+------------+
+

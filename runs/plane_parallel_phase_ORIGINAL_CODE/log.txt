@@ -1,0 +1,134 @@
+Generating fine-mesh reference solution (7 global refinements)...
+[reference] Number of active cells: 16384
+[reference] Number of degrees of freedom: 65536
+  Solver converged in 15 iterations.
+[reference] h_min = 0.0174693  (reference-solution generation complete)
+[amr] Cycle 0
+  Number of active cells:       64
+  Number of degrees of freedom: 256
+  Solver converged in 11 iterations.
+  Writing solution to <solution-0.5-0.vtk>
+  L-infinity norm: 1.66085
+  CSV output written to <solution-cycle0.csv>
+  h_min:                        0.279508
+  L2 error (vs. reference):     0.0853968
+[amr] Cycle 1
+  Number of active cells:       118
+  Number of degrees of freedom: 472
+  Solver converged in 13 iterations.
+  Writing solution to <solution-0.5-1.vtk>
+  L-infinity norm: 1.15292
+  CSV output written to <solution-cycle1.csv>
+  h_min:                        0.139754
+  L2 error (vs. reference):     0.264763
+[amr] Cycle 2
+  Number of active cells:       223
+  Number of degrees of freedom: 892
+  Solver converged in 17 iterations.
+  Writing solution to <solution-0.5-2.vtk>
+  L-infinity norm: 0.986374
+  CSV output written to <solution-cycle2.csv>
+  h_min:                        0.0698771
+  L2 error (vs. reference):     0.280364
+[amr] Cycle 3
+  Number of active cells:       433
+  Number of degrees of freedom: 1732
+  Solver converged in 21 iterations.
+  Writing solution to <solution-0.5-3.vtk>
+  L-infinity norm: 0.993257
+  CSV output written to <solution-cycle3.csv>
+  h_min:                        0.0349386
+  L2 error (vs. reference):     0.277756
+[amr] Cycle 4
+  Number of active cells:       847
+  Number of degrees of freedom: 3388
+  Solver converged in 24 iterations.
+  Writing solution to <solution-0.5-4.vtk>
+  L-infinity norm: 0.989156
+  CSV output written to <solution-cycle4.csv>
+  h_min:                        0.0174693
+  L2 error (vs. reference):     0.298628
+[amr] Cycle 5
+  Number of active cells:       1627
+  Number of degrees of freedom: 6508
+  Solver converged in 29 iterations.
+  Writing solution to <solution-0.5-5.vtk>
+  L-infinity norm: 0.994035
+  CSV output written to <solution-cycle5.csv>
+  h_min:                        0.00873464
+  L2 error (vs. reference):     0.281275
+
+=== Convergence summary [amr] (written to convergence_table_amr.csv) ===
+  Cycle      N_active        DoFs         h_min        L2_error        Rate
+      0            64         256    2.7951e-01      8.5397e-02          --
+      1           118         472    1.3975e-01      2.6476e-01      -1.849
+      2           223         892    6.9877e-02      2.8036e-01      -0.090
+      3           433        1732    3.4939e-02      2.7776e-01       0.014
+      4           847        3388    1.7469e-02      2.9863e-01      -0.108
+      5          1627        6508    8.7346e-03      2.8128e-01       0.092
+(Compare the 'Rate' column above to the theoretical O(N^-3/2) rate of Eq. (22); do not assume they match.)
+[uniform] Cycle 0
+  Number of active cells:       64
+  Number of degrees of freedom: 256
+  Solver converged in 11 iterations.
+  Writing solution to <solution-0.5-0.vtk>
+  L-infinity norm: 1.661
+  CSV output written to <solution-cycle0.csv>
+  h_min:                        0.280
+  L2 error (vs. reference):     0.085
+[uniform] Cycle 1
+  Number of active cells:       256
+  Number of degrees of freedom: 1024
+  Solver converged in 13 iterations.
+  Writing solution to <solution-0.5-1.vtk>
+  L-infinity norm: 1.682
+  CSV output written to <solution-cycle1.csv>
+  h_min:                        0.140
+  L2 error (vs. reference):     0.284
+[uniform] Cycle 2
+  Number of active cells:       1024
+  Number of degrees of freedom: 4096
+  Solver converged in 13 iterations.
+  Writing solution to <solution-0.5-2.vtk>
+  L-infinity norm: 1.681
+  CSV output written to <solution-cycle2.csv>
+  h_min:                        0.070
+  L2 error (vs. reference):     0.092
+[uniform] Cycle 3
+  Number of active cells:       4096
+  Number of degrees of freedom: 16384
+  Solver converged in 14 iterations.
+  Writing solution to <solution-0.5-3.vtk>
+  L-infinity norm: 1.680
+  CSV output written to <solution-cycle3.csv>
+  h_min:                        0.035
+  L2 error (vs. reference):     0.201
+[uniform] Cycle 4
+  Number of active cells:       16384
+  Number of degrees of freedom: 65536
+  Solver converged in 15 iterations.
+  Writing solution to <solution-0.5-4.vtk>
+  L-infinity norm: 1.678
+  CSV output written to <solution-cycle4.csv>
+  h_min:                        0.017
+  L2 error (vs. reference):     0.000
+[uniform] Cycle 5
+  Number of active cells:       65536
+  Number of degrees of freedom: 262144
+  Solver converged in 15 iterations.
+  Writing solution to <solution-0.5-5.vtk>
+  L-infinity norm: 1.676
+  CSV output written to <solution-cycle5.csv>
+  h_min:                        0.009
+  L2 error (vs. reference):     0.215
+
+=== Convergence summary [uniform] (written to convergence_table_uniform.csv) ===
+  Cycle      N_active        DoFs         h_min        L2_error        Rate
+      0            64         256    2.7951e-01      8.5397e-02          --
+      1           256        1024    1.3975e-01      2.8381e-01      -0.866
+      2          1024        4096    6.9877e-02      9.2174e-02       0.811
+      3          4096       16384    3.4939e-02      2.0107e-01      -0.563
+      4         16384       65536    1.7469e-02      1.5039e-14      21.802
+      5         65536      262144    8.7346e-03      2.1527e-01     -21.851
+(Compare the 'Rate' column above to the theoretical O(N^-3/2) rate of Eq. (22); do not assume they match.)
+exit=0

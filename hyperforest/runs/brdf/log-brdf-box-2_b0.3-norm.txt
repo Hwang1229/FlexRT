@@ -1,0 +1,39 @@
+2D space x 2D angle on hyperforest<4>: 4 trees (1 spatial x 4 angular), 8 MPI ranks, case solve/brdf-box, sigma_s = 0, 1 moments
+cycle   elements        dofs  maxlev  balance  GMRES  lagged  moment-nodes   phi_L2_rel     I_L2_rel  max_nodal_err   time[s]
+    0       1024       16384       2        -      2       0            21    0.000e+00    0.000e+00      0.000e+00  0.003272
+      BRDF walls: incident flux 0.00209565 (angular cells), 0.00209565 (panel rule, 2048 nodes), reflected 0.00209565, reflected / incident = 1
+    1       2044       32704       3        -      2       0            77    0.000e+00    0.000e+00      0.000e+00   0.02258
+      BRDF walls: incident flux 0.00201889 (angular cells), 0.00201889 (panel rule, 2048 nodes), reflected 0.00201889, reflected / incident = 0.999998
+    2       4024       64384       4        -      2       0           181    0.000e+00    0.000e+00      0.000e+00   0.05888
+      BRDF walls: incident flux 0.00201532 (angular cells), 0.00201532 (panel rule, 2048 nodes), reflected 0.00201532, reflected / incident = 0.999998
+    3       7999      127984       5        -      2       0           345    0.000e+00    0.000e+00      0.000e+00    0.1206
+      BRDF walls: incident flux 0.00201504 (angular cells), 0.00201504 (panel rule, 2048 nodes), reflected 0.00201504, reflected / incident = 0.999998
+    4      16039      256624       6        -      2       0           617    0.000e+00    0.000e+00      0.000e+00    0.2003
+      BRDF walls: incident flux 0.00201523 (angular cells), 0.00201523 (panel rule, 2048 nodes), reflected 0.00201523, reflected / incident = 1
+    5      32374      517984       6        -      2       0           849    0.000e+00    0.000e+00      0.000e+00    0.3357
+      BRDF walls: incident flux 0.00201492 (angular cells), 0.00201492 (panel rule, 2048 nodes), reflected 0.00201492, reflected / incident = 1
+    6      65104     1041664       6        -      2       0          1181    0.000e+00    0.000e+00      0.000e+00    0.5878
+      BRDF walls: incident flux 0.0020149 (angular cells), 0.0020149 (panel rule, 2048 nodes), reflected 0.0020149, reflected / incident = 1
+    7     131794     2108704       7        -      2       0          1605    0.000e+00    0.000e+00      0.000e+00     1.005
+      BRDF walls: incident flux 0.00201493 (angular cells), 0.00201493 (panel rule, 2048 nodes), reflected 0.00201493, reflected / incident = 1
+    8     264994     4239904       7        -      2       0          2925    0.000e+00    0.000e+00      0.000e+00     1.832
+      BRDF walls: incident flux 0.00201492 (angular cells), 0.00201492 (panel rule, 2048 nodes), reflected 0.00201492, reflected / incident = 1
+    9     530929     8494864       7        -      2       0          4045    0.000e+00    0.000e+00      0.000e+00     3.316
+      BRDF walls: incident flux 0.00201492 (angular cells), 0.00201492 (panel rule, 2048 nodes), reflected 0.00201492, reflected / incident = 1
+
++------------------------------------------+------------------+------------+------------------+
+| Total wallclock time elapsed             |     3.508s     3 |     3.509s |     3.509s     0 |
+|                                          |                  |                               |
+| Section                      | no. calls |   min time  rank |   avg time |   max time  rank |
++------------------------------------------+------------------+------------+------------------+
+| assemble                     |        10 |     1.021s     0 |     1.021s |     1.021s     0 |
+| estimate                     |         9 |    0.2253s     0 |    0.2253s |    0.2253s     0 |
+| output                       |        10 |   0.04879s     0 |   0.04879s |   0.04879s     0 |
+| refine: adapt + balance      |         9 |    0.4635s     0 |    0.4635s |    0.4635s     0 |
+| refine: mark                 |         9 |  0.008637s     0 |  0.008637s |  0.008637s     0 |
+| refine: transfer + partition |         9 |   0.03355s     0 |   0.03355s |   0.03355s     0 |
+| setup                        |        10 |    0.6984s     0 |    0.6984s |    0.6984s     0 |
+| solve                        |        10 |    0.5832s     0 |    0.5832s |    0.5832s     0 |
+| sweep schedule               |        10 |      0.07s     0 |      0.07s |      0.07s     0 |
++------------------------------------------+------------------+------------+------------------+
+transport sweeps (20): 0.117 s avg, 0.135 s max per rank, of which waiting for upstream ranks 0.0217 s avg, 0.0391 s max
