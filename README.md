@@ -14,8 +14,9 @@ discretized by upwind DG in **both space and angle** and adaptive in phase space
 - **Route B**: one spatial mesh, every spatial cell carries its own angular tree.
 - **Route C**: isotropic refinement of the phase-space element K × S itself on **hyperforest**, a
   p4est-like MPI forest of 2^D-trees for any dimension D (4D and 5D phase space), with a parallel
-  transport sweep, optics (graded index, Fresnel / specular / diffuse / BRDF walls) and
-  hp-adaptivity.
+  transport sweep, optics (graded index, Fresnel / specular / diffuse / BRDF walls),
+  hp-adaptivity and a posteriori estimators (residual, dual-weighted residual for a detector,
+  enrichment-based h / p_x / p_s decisions).
 
 All discretizations are verified by exactness tests on nonconforming meshes and by exact or
 independent reference solutions. A technical report with equations, discretization, implementation
@@ -32,7 +33,7 @@ and all results is in [`docs/report/`](docs/report/) (`report.pdf`, built by `do
 | `hyper_RTE_space_angle_adaptive_B.cc` | route B, 2D and 3D space |
 | `rte_space_angle_common.h` | shared by A and B: spherical harmonics, 1D S_N reference, test cases and exact solutions (searchlight, slab, equilibrium, linear, source) |
 | `rte_parallel_tools.h` | transport-sweep preconditioner and parallel helpers |
-| `hyperforest/` | route C: the hyperforest library (header-only) and the 4D/5D phase-space solver `examples/rte_phase_space.cc` with optics (`rte_optics.h`, `rte_brdf.h`) and hp |
+| `hyperforest/` | route C: the hyperforest library (header-only) and the 4D/5D phase-space solver `examples/rte_phase_space.cc` with optics (`rte_optics.h`, `rte_brdf.h`), hp and a posteriori estimators |
 | `original/` | the four original programs, unchanged |
 | `FlexRT/` | the earlier FlexRT program of this repository (Hang Wang, Ershadul, 2024), unchanged; needs the Hyper_deal version of deal.II 9.6 (`AngleExtrusion`) and is built in its own directory |
 | `tools/` | reference solvers and plotting scripts |
@@ -51,7 +52,7 @@ mkdir -p build-release && cd build-release
 cmake -G Ninja -DCMAKE_BUILD_TYPE=Release .. && ninja      # plane-parallel, axisymmetric, routes A and B
 cd ../hyperforest && mkdir -p build-release && cd build-release
 cmake -G Ninja -DCMAKE_BUILD_TYPE=Release .. && ninja      # route C: rte_phase_space, tests
-ctest                                                       # 39 tests, about 3 minutes
+ctest                                                       # 44 tests, about 2–3 minutes
 ```
 
 `build-release/` then contains `plane_parallel`, `plane_parallel_phase`, `axisymmetric`,
@@ -215,20 +216,30 @@ mpirun -np <P> build-release/rte_phase_space [options]      # results in runs/ (
 | `coarse=none\|mirror`, `coarse_tol` | coarse space for light trapped between two mirrors (none) |
 | `px`, `ps` | polynomial degree in space / angle (1, 1) |
 | `hp=0\|1`, `degrees=uniform\|random`, `px_max`, `ps_min`, `ps_max`, `hp_smooth`, `hp_coarsen`, `hp_split`, `split_out` | per-element degrees and hp-adaptivity |
+| `estimator=jump\|residual\|dwr` | marking indicator: face jumps, element residual + inflow jumps, dual-weighted residual (jump) |
+| `qoi=disk:<x0>:<y0>:<r>\|ring:<r0>:<w>` | quantity of interest (4D only): smooth average of the scalar flux over a detector disk or a ring around the source; needed for `dwr` and `enrich-goal` (none) |
+| `dwr_adjoint=local\|global` | enriched adjoint for DWR: element problems with downwind data z_h, or the global (p+1) adjoint by reverse sweeps (local; use global) |
+| `hp_rule=modal\|enrich\|enrich-goal` | hp decision: smoothness of the modal coefficients, predicted error reduction from element problems in p_x+1 / p_s+1 / children, the same weighted by the adjoint (modal) |
+| `est_out=0\|1` | per-element indicators and true local errors to `est-<tag>-cycle<k>.csv` (0) |
+| `max_dofs` | stop before a refinement that would exceed this many dofs (0 = no limit; **always set it for hp or DWR runs**) |
 | `tol`, `max_its`, `output` | FGMRES relative tolerance (1e-10), iterations (500), output directory (runs) |
 
-Estimator options (`estimator=jump|residual|dwr`, `qoi=`, `max_dofs=`) are under development.
+The estimators, the adjoint and the element problems currently require a medium without graded
+index, no reflecting walls or interfaces, σ_s = 0 and `coarse=none` (section 6.8).
 
 ### 6.1 Exactness tests
 
-`ctest` in `hyperforest/build-release` runs 39 tests:
+`ctest` in `hyperforest/build-release` runs 44 tests:
 
 - the forest and the deal.II adapter against brute force;
 - `linear` and `equilibrium` on nonconforming random meshes (square, distorted, gmsh with a hole, 5D with 64 moments);
 - `mms`, `fresnel-eq`, `diffuse-eq` and `brdf-eq` (graded index, reflections, interfaces);
-- higher and per-element degrees.
+- higher and per-element degrees;
+- the estimators for the linear solution: the residual and DWR contributions vanish, the enriched
+  element problems reproduce u_h and the adjoint element problem reproduces z_h, and the duality
+  j·u_h = z_h·b holds (distorted meshes, random degrees, both QoI weights; `estimators_*`).
 
-All are exact to 1e-11…1e-14.
+All are exact to 1e-11…1e-15.
 
 ```bash
 mpirun -np 3 build-release/rte_phase_space mode=equilibrium mesh=../runs/quad_meshes/square_with_hole.msh cycles=3 level=1 tol=1e-14
@@ -342,6 +353,65 @@ for P in 1 2 4 8; do mpirun -np $P build-release/rte_phase_space cycles=9 level=
 Adaptive 4D searchlight, 4.4M dofs: 7.65 s → 1.36 s from 1 to 8 ranks, one FGMRES iteration per cycle
 for any number of ranks (pipelined parallel sweep). Meshes and errors are identical for 1–8 ranks.
 
+### 6.8 A posteriori estimators and goal-oriented adaptivity
+
+```bash
+# DWR for a detector in the ray-effect region of the box source (global enriched adjoint)
+mpirun -np 8 build-release/rte_phase_space case=source qoi=disk:0.93:0.633:0.04 estimator=dwr dwr_adjoint=global max_dofs=5e6 cycles=30 level=2 max_level=9
+# hp with the enrichment prediction (searchlight)
+mpirun -np 8 build-release/rte_phase_space hp=1 hp_rule=enrich qoi=disk:0.85:0.6:0.05 max_dofs=5e6 cycles=30 level=2 max_level=9
+# all comparisons below (8 ranks, about 15 minutes; every run goes through safe_run.sh)
+cd runs/estimators && ./run_all.sh
+python3 ../../tools/plot_estimators.py . ../../../runs/ray_effect/exact/phi_exact_2d_beta1.csv   # figures + tables.md
+```
+
+- **Where to refine** (`estimator=`): the jump indicator, a residual estimator
+  η_K² = h_K²‖R‖²_K + h_K‖|s·n|^{1/2}[u_h]‖²_{∂K⁻}, and the dual-weighted residual
+  η_K = r_K(u_h)(z̃ − z_h) for a detector or ring average J. Upwind DG is adjoint consistent, so
+  J(I) − J(u_h) = r(u_h)(z − z_h). The discrete adjoint z_h is solved with the transposed block
+  operator (FGMRES, reverse sweep). The enriched adjoint z̃ (degrees +1) comes from element problems
+  (`local`) or from reverse sweeps of them (`global`, the true (p+1) adjoint for an acyclic flow graph).
+- **How to refine** (`hp_rule=enrich`): with the upwind inflow data of u_h fixed, each marked element is
+  re-solved with p_x + 1, with p_s + 1 and on its 2^D children; the option with the largest
+  ‖u_o − u_0‖² per added dof wins. `enrich-goal` weights this by the same element problems for the
+  adjoint.
+
+Comparison at equal dofs (4D, Q1 × Q1 start, 8 ranks): searchlight with a detector on the beam axis,
+and the box source (β = 1) with a detector at r = 0.45 in the ray-effect region and a ring average.
+
+| \|J − J_h\| / J | searchlight 1.1M | searchlight 4.4M | box-source detector 1.1–1.3M | box-source detector 2.2–2.8M | box-source detector 4.4M |
+|---|---|---|---|---|---|
+| jump marking | 3.6e-3 | 1.2e-4 | 6.1e-3 | 6.9e-3 | 1.5e-3 |
+| residual marking | 3.1e-3 | 1.8e-4 | 4.7e-2 | 4.4e-3 | 1.6e-2 |
+| DWR, local z̃ | 2.6e-3 | 1.9e-4 | 7.2e-3 | 1.7e-3 | – |
+| DWR, global z̃ | 1.1e-3 | 3.5e-4 | **3.0e-4** | **4.9e-4** | – |
+
+- **Ray effects need non-local information.** For the box-source detector, DWR with the global
+  enriched adjoint reaches 1.6e-3 at 0.65M dofs, which jump marking reaches only at 4.4M (about 7×
+  fewer dofs). It refines the adjoint cone between source and detector, while jump marking refines
+  near the source (figure below). The far-field error of the DWR runs does not decrease: one
+  quantity of interest targets one detector, and a ring average is insensitive to ray effects
+  (no gain from DWR).
+- **The enriched adjoint must be global.** With local element problems the effectivity is off by
+  ±60 % on the searchlight and has the wrong sign on the box-source detector: the adjoint error is
+  transported too. With the global z̃ the effectivity is close to 1 once the mesh resolves the adjoint.
+- The residual estimator is the most reliable global L² estimator (effectivity 0.89–1.15 on the
+  searchlight). Local indicators correlate with the local phase-space error (ρ 0.7–0.9) but not with
+  the far-field error of the scalar flux (ρ ≤ 0.35 by cycle 6).
+- **hp:** `enrich` is the first hp rule that beats uniform p_x = 2 on the searchlight (4.9M dofs:
+  φ 1.8e-3, I 5.5e-3; uniform p_x = 2 at 5.0M: 2.1e-3, 1.8e-2). With DWR marking, `enrich-goal`
+  reduces the DWR bound 10–17× on the searchlight (detector error 9.2e-5 at 1.4M). On the box source
+  the hp rules cannot be distinguished at these sizes.
+- **Cost:** the global enriched adjoint costs 6–25× the forward solve; peak memory ≤ 5.5 GB at
+  `max_dofs=5e6`.
+
+Full tables: [`hyperforest/runs/estimators/tables.md`](hyperforest/runs/estimators/tables.md); analysis
+(Chinese): [`hyperforest/README.md`](hyperforest/README.md), section "后验估计子"; report section 7.8.
+
+![estimators: where to refine](hyperforest/runs/estimators/estimators.png)
+![estimators: angular resolution of jump and DWR marking](hyperforest/runs/estimators/angular_resolution.png)
+![estimators: hp decision rules](hyperforest/runs/estimators/hp.png)
+
 ## 7. Ray-effect benchmark (box source)
 
 An isotropic source on [0.4375, 0.5625]² in a purely absorbing medium with vacuum walls has an exact
@@ -359,6 +429,10 @@ python3 ../../tools/plot_ray_effect.py beta=0.001
 - With a fixed angular resolution, spatial refinement makes the far-field error larger.
 - Local indicators cannot see the ray error: it lies between the rays and is transported. See
   [`runs/ray_effect/README.md`](runs/ray_effect/README.md) (Chinese) for the full analysis.
+- Goal-oriented refinement can target it: for a detector at r = 0.45 in the ray-effect region, DWR
+  marking with a globally enriched adjoint needs about 7× fewer dofs than jump marking and puts the
+  angular resolution on the cone between source and detector (section 6.8). Suppressing ray effects
+  everywhere needs several detectors (multi-target DWR) or a first-collision decomposition (next step).
 
 ![ray effects: fields](runs/ray_effect/fields_beta1.png)
 ![ray effects: error measures](runs/ray_effect/metrics_beta1.png)
@@ -380,6 +454,7 @@ python3 ../../tools/plot_ray_effect.py beta=0.001
 | `hyperforest/tools/plot_phase_space.py` | route C 4D / 5D searchlight |
 | `hyperforest/tools/plot_degrees.py`, `plot_hp.py`, `plot_split.py`, `hp_table.py`, `analyze_split.py` | polynomial degrees, hp, direction split |
 | `hyperforest/tools/plot_optics.py` | optics |
+| `hyperforest/tools/plot_estimators.py` | estimators and hp decision rules (figures and `tables.md`) |
 
 ## Memory and run time
 
@@ -394,13 +469,17 @@ On a 24 GB machine:
   - Limit them with `max_level` / `cycles`.
   - Do not leave long MPI runs running unattended in the background. On 2026-10-14 an 8-rank run
     with adjoint-based estimators exhausted memory and swap, and the machine rebooted.
+  - Set `max_dofs=` for adaptive runs of `rte_phase_space`, in particular with hp or DWR (a Q2 × Q2
+    diagonal LU block costs about 650 bytes per dof, five times Q1 × Q1).
+  - `hyperforest/runs/estimators/safe_run.sh <command>` kills the solver as soon as the total
+    resident memory of its processes exceeds `MEM_LIMIT_MB` (default 6000).
 
 ## Documentation
 
 - [`docs/report/`](docs/report/): technical report (English, LaTeX): model, discretization,
   solvers, adaptivity, the hyperforest library, all results, references.
 - [`CHANGES.md`](CHANGES.md): bug fixes of the original code, routes A and B (Chinese).
-- [`hyperforest/README.md`](hyperforest/README.md): route C, optics, hp, scaling (Chinese).
+- [`hyperforest/README.md`](hyperforest/README.md): route C, optics, hp, estimators, scaling (Chinese).
 - [`runs/ray_effect/README.md`](runs/ray_effect/README.md): ray-effect benchmark (Chinese).
 - The hyperforest library is also available as a standalone repository (core + deal.II adapter +
   a free-streaming example in 2D/4D/6D phase space).

@@ -21,7 +21,8 @@
 
 \graphicspath{{../../runs/space_angle/}{../../runs/route_B/}{../../runs/quad_meshes/}{../../runs/space_angle_3d/}%
   {../../runs/ray_effect/}{../../hyperforest/runs/searchlight4d/}{../../hyperforest/runs/searchlight5d/}%
-  {../../hyperforest/runs/degrees/}{../../hyperforest/runs/hp/}{../../hyperforest/runs/optics/}}
+  {../../hyperforest/runs/degrees/}{../../hyperforest/runs/hp/}{../../hyperforest/runs/optics/}%
+  {../../hyperforest/runs/estimators/}}
 
 \newcommand{\R}{\mathbb{R}}
 \newcommand{\s}{\bm{s}}
@@ -59,10 +60,15 @@ adapter. On top of route~C we add a pipelined parallel transport sweep, anisotro
 via spherical-harmonic moments on a hierarchical union ``moment mesh'', optical boundary and
 interface conditions (graded refractive index, specular, Fresnel, diffuse and directionally
 diffuse walls, Fresnel interfaces), a coarse space for light trapped between mirrors, and
-per-element polynomial degrees in space and angle with hp-adaptivity. All discretizations are
-verified by exactness tests on nonconforming meshes and by exact or independent reference
-solutions; results are reported for searchlight, slab, box-source (ray-effect), graded-index and
-reflector benchmarks in four- and five-dimensional phase space.
+per-element polynomial degrees in space and angle with hp-adaptivity, and a posteriori
+estimators: a residual estimator, a dual-weighted residual (DWR) estimator for a quantity of
+interest with a globally enriched adjoint computed by reverse sweeps, and an hp decision that
+predicts the error reduction of $h$-, $p_x$- and $p_s$-enrichment from element problems with fixed
+upwind data. All discretizations are verified by exactness tests on nonconforming meshes and by
+exact or independent reference solutions; results are reported for searchlight, slab, box-source
+(ray-effect), graded-index and reflector benchmarks in four- and five-dimensional phase space. For
+a detector in the ray-effect region of the box source, DWR marking reaches the error of
+jump-indicator marking with about seven times fewer degrees of freedom.
 \end{abstract}
 
 \tableofcontents
@@ -111,7 +117,7 @@ Program / component & Content \\
 \code{hyper\_RTE\_space\_angle\_adaptive.cc} & route~A: angular quadtree of slabs, each with its own spatial mesh; 2D and 3D space \\
 \code{hyper\_RTE\_space\_angle\_adaptive\_B.cc} & route~B: one spatial mesh, an angular tree per spatial cell \\
 \code{rte\_space\_angle\_common.h} & spherical harmonics, 1D $S_N$ reference, test cases and exact solutions \\
-\code{hyperforest/} & route~C: parallel forest of $2^D$-trees + deal.II adapter; the 4D/5D phase-space solver \code{rte\_phase\_space} with optics and hp \\
+\code{hyperforest/} & route~C: parallel forest of $2^D$-trees + deal.II adapter; the 4D/5D phase-space solver \code{rte\_phase\_space} with optics, hp and a posteriori estimators \\
 \bottomrule
 \end{tabular}
 \caption{Programs and components.}\label{tab:codes}
@@ -236,28 +242,47 @@ by the d-linear map of $K$ (identical to deal.II's \code{FE\_DGQ}) and $\psi_j$ 
 corresponding polynomials in the angular box. The hyper index is $k=i\,n_S+j$. The default is
 $p_x=p_s=1$: 16 degrees of freedom per element for $d_x=2$, 32 for $d_x=3$.
 
-\subsection{Upwind DG in strong form}
-Let $(a)^-=\max(-a,0)$. The discrete problem reads: find $I_h\in V_h$ such that for every element
-$E=K\times S$ and every $v\in V_h(E)$
+\subsection{Upwind DG formulation}\label{sec:dgform}
+Let $(a)^-=\max(-a,0)$ and, on a face of $K$ with outward normal $\n_K$, let $\hat I$ be the upwind
+value: $\hat I=I_h^{\mathrm{int}}$ where $\s\cdot\n_K>0$ (outflow) and $\hat I=I^{\mathrm{ext}}$ where
+$\s\cdot\n_K<0$ (inflow). Here $I^{\mathrm{ext}}$ is the trace of the upwind neighbour, the boundary
+datum $g$, or the reflected/refracted intensity of Section~\ref{sec:optics}. Multiplying
+\eqref{eq:rte} by a test function $v\in V_h(E)$, integrating over $E=K\times S$ and integrating the
+transport term by parts gives the usual \emph{weak form}: find $I_h\in V_h$ such that for every element
+$E$ and every $v\in V_h(E)$
+\begin{equation}\label{eq:dgweak}
+  -\int_E I_h\,\s\cdot\nabla_{\x}v+\int_E\beta I_h\,v
+  +\int_{\partial K\times S}(\s\cdot\n_K)\,\hat I\,v
+  =\int_E(\mathcal S I_h+q)\,v .
+\end{equation}
+Integrating the first term by parts once more on $K$, where $I_h$ is smooth, replaces it by
+$\int_E(\s\cdot\nabla_{\x}I_h)v-\int_{\partial K\times S}(\s\cdot\n_K)I_h^{\mathrm{int}}v$. The face
+terms combine to $(\s\cdot\n_K)(\hat I-I_h^{\mathrm{int}})$, which vanishes on the outflow part and
+equals $(\s\cdot\n_K)^-(I_h^{\mathrm{int}}-I^{\mathrm{ext}})$ on the inflow part. This yields the
+equivalent formulation that is implemented,
 \begin{equation}\label{eq:dg}
   \int_E(\s\cdot\nabla_{\x}I_h+\beta I_h)\,v
   +\int_{\partial K\times S}(\s\cdot\n_K)^-\bigl(I_h^{\mathrm{int}}-I^{\mathrm{ext}}\bigr)v
-  =\int_E(\mathcal S I_h+q)\,v,
+  =\int_E(\mathcal S I_h+q)\,v .
 \end{equation}
-where $I^{\mathrm{ext}}$ is the trace of the upwind neighbour, the boundary datum $g$, or the
-reflected/refracted intensity of Section~\ref{sec:optics}. In graded media \eqref{eq:grin} adds the
-volume terms $(\dot\varphi\partial_\varphi+\dot\mu\partial_\mu-2\bm g\cdot\s)I_h$ and analogous
-inflow terms on the angular faces with the angular velocity $(\dot\varphi,\dot\mu)$ in place of
-$\s\cdot\n_K$; the inflow side is decided per quadrature point since the velocity changes sign
-within a face.
+Both are variational (Galerkin) formulations and coincide when the integrals are exact; in the DG
+literature \eqref{eq:dg} is often called the \emph{strong form} of the scheme, since the transport
+derivative acts on the trial function. In graded media \eqref{eq:grin} adds the volume terms
+$(\dot\varphi\partial_\varphi+\dot\mu\partial_\mu-2\bm g\cdot\s)I_h$ and analogous inflow terms on the
+angular faces with the angular velocity $(\dot\varphi,\dot\mu)$ in place of $\s\cdot\n_K$; the inflow
+side is decided per quadrature point since the velocity changes sign within a face.
 
-Two properties of the strong form are used throughout:
+Formulation \eqref{eq:dg} is used because of two properties:
 \begin{enumerate}[leftmargin=*]
-\item \emph{Element-wise assembly.} Each element only integrates its own inflow faces. Rows are
-  therefore assembled independently, without face loops or write conflicts.
-\item \emph{Exactness.} If the exact solution lies in $V_h$ and is continuous across faces
-  (and the data are integrated with the same rules as the matrix), it satisfies \eqref{eq:dg}
-  exactly on any mesh, conforming or not. This yields round-off-level tests for every new feature.
+\item \emph{Element-wise assembly.} The row of an element only involves its own \emph{inflow}
+  faces (outflow faces do not appear), so rows are assembled independently, without face loops or
+  write conflicts, and the off-diagonal blocks are exactly the upwind couplings used by the sweep.
+\item \emph{Exactness.} If the exact solution lies in $V_h$ and is continuous across faces, the
+  face terms vanish pointwise and the volume residual vanishes at every quadrature point, so it
+  satisfies \eqref{eq:dg} exactly on any mesh, conforming or not, with any quadrature (provided the
+  data are integrated with the same rules as the matrix). In \eqref{eq:dgweak} this holds only if
+  the quadrature integrates the element-wise integration by parts exactly. This yields
+  round-off-level tests for every new feature.
 \end{enumerate}
 
 \subsection{Nonconforming faces}\label{sec:nonconforming}
@@ -447,7 +472,88 @@ projection otherwise. The hp decision for a marked element:
 \item unmarked elements lower $p_d$ where the top modal energy is negligible relative to
   $\eta_E^2$ and to the threshold (no lowering in the round after raising).
 \end{enumerate}
-This follows the smoothness-estimation approach of \cite{HoustonSuli2005,MitchellMcClain2014}.
+This follows the smoothness-estimation approach of \cite{HoustonSuli2005,MitchellMcClain2014}
+(\code{hp\_rule=modal}, the default); a prediction-based rule is described in
+Section~\ref{sec:estimators}.
+
+\subsection{A posteriori estimators and goal-oriented adaptivity}\label{sec:estimators}
+The jump indicator of route~C decides \emph{where} to refine from local information only. Route~C
+also offers a residual estimator, a dual-weighted residual (DWR) estimator
+\cite{BeckerRannacher2001,HoustonSuli2001} and a prediction-based rule for \emph{how} to refine
+(options \code{estimator=}, \code{qoi=}, \code{dwr\_adjoint=}, \code{hp\_rule=}). They currently
+require a non-graded medium, no reflecting walls or interfaces and $\sigma_s=0$.
+
+\paragraph{Residual and error representation.} For the formulation \eqref{eq:dg} the residual of
+$u_h=I_h$ is
+\begin{equation}\label{eq:residual}
+  r(u_h)(v)=\sum_E r_E(u_h)(v),\qquad
+  r_E(u_h)(v)=\int_E R\,v+\int_{\partial K\times S}(\s\cdot\n_K)^-\bigl(u^{\mathrm{up}}-u_h\bigr)v,
+\end{equation}
+with the element residual $R=q-\s\cdot\nabla_{\x}u_h-\beta u_h$ and $u^{\mathrm{up}}=g$ on the inflow
+boundary. The upwind DG method is adjoint consistent, so for a
+linear quantity of interest $J$ and its adjoint $z$ (transport along $-\s$, $z=0$ on the outflow
+boundary)
+\begin{equation}\label{eq:errrep}
+  J(I)-J(u_h)=r(u_h)(z)=r(u_h)(z-z_h)\qquad\text{for all }z_h\in V_h .
+\end{equation}
+
+\paragraph{Indicators (where to refine).} The marking rule of route~C is kept; only $\eta_E$ changes.
+\begin{itemize}[leftmargin=*]
+\item \code{jump} (default): $\eta_E^2=\sum_{\text{faces}}\frac h2\int[u_h]^2$ as above.
+\item \code{residual}: $\eta_E^2=h_K^2\|R\|_E^2+h_K\bigl\||\s\cdot\n|^{1/2}[u_h]\bigr\|^2_{\partial K^-\times S}$
+  with the spatial size $h_K$, an $L^2$-type residual estimator for transport. Angular faces do not
+  appear in \eqref{eq:dg} without angular advection; a lack of angular resolution enters through
+  $R$, since $u_h$ is polynomial in $\s$ but $\s\cdot\nabla_{\x}u_h$ is not.
+\item \code{dwr}: $\eta_E=r_E(u_h)(\tilde z-z_h)$, marked by $|\eta_E|$, with the discrete adjoint
+  $z_h$ and an \emph{enriched adjoint} $\tilde z$ of degrees $(p_x+1,p_s+1)$.
+\end{itemize}
+The quantity of interest is a smooth average of the scalar flux,
+$J(I)=\int w\,\phi\dd\x/\!\int w$ with a $C^1$ $\cos^2$ bump $w$: a detector disk
+(\code{qoi=disk:x0:y0:r}) or a ring of radius $r_0\pm w$ around the source
+(\code{qoi=ring:r0:w}); exact values follow from the exact scalar flux.
+
+\paragraph{Discrete adjoint.} $A^Tz_h=j$ with $j_i=J(\psi_i)$ is solved with the stored blocks
+(transposed diagonal LU factors, transposed off-diagonal blocks written to ghost entries), FGMRES
+and a reverse local sweep as preconditioner (block Jacobi across ranks); 1--11 iterations for
+$\sigma_s=0$. The duality $j\cdot u_h=z_h\cdot b$ holds to $10^{-15}$.
+
+\paragraph{Enriched adjoint.} Two variants (\code{dwr\_adjoint=}):
+\begin{itemize}[leftmargin=*]
+\item \code{local} (default): each element solves the enriched adjoint element problem with
+  downwind data taken from $z_h$;
+\item \code{global}: the enriched adjoint problem itself, solved by reverse sweeps of the element
+  problems. Within a rank the order is exact; values from other ranks are taken from the previous
+  sweep, and after the first sweep only elements whose downwind neighbours changed are re-solved,
+  until no value changes (relative $10^{-12}$). For an acyclic flow graph this is the global
+  $(p+1)$ adjoint. Measured: 2--9 sweeps and 1.1--3.0 element solves per element per cycle.
+\end{itemize}
+The effectivity is evaluated as $r(u_h)(\tilde z)/(J-J_h)$ with
+$r(u_h)(\tilde z)=\sum_E\eta_E+r(u_h)(z_h)$; the second term is an orthogonality defect caused by
+the different quadrature of assembly and estimator ($10^{-5}$ to $8\cdot10^{-4}$ relative to $J$).
+
+\paragraph{Enrichment prediction (how to refine).} Upwinding makes the error of an element
+depend only on its inflow data. With the inflow data of $u_h$ fixed, the element problem (volume
+term + inflow face mass = inflow data + source) reproduces $u_0\approx u_h|_E$ in the current space.
+For each marked element, \code{hp\_rule=enrich} solves it in three larger spaces: $p_x+1$, $p_s+1$,
+and the $2^D$ children (a small sweep over the spatial children of each angular child, ordered by
+$\s\cdot$(child centre); Gauss--Seidel passes when the direction is not axis-parallel). The option
+with the largest predicted gain per added degree of freedom,
+\begin{equation}\label{eq:enrichgain}
+  g_o=\frac{\|u_o-u_0\|^2_E}{\Delta\mathrm{dof}_o},
+\end{equation}
+is chosen: for nested Galerkin spaces with exact inflow data, the error reduction equals
+$\|u_o-u_0\|^2$. This is a local, upwind version of the reference-solution hp strategy of
+Demkowicz et al.\ \cite{Demkowicz2002}. \code{hp\_rule=enrich-goal} weights the gain by the adjoint,
+$g_o=\bigl(\|u_o-u_0\|^2\|z_o-z_0\|^2\bigr)^{1/2}/\Delta\mathrm{dof}_o$, with $z_o$ the adjoint element
+problem in the same space (downwind data $z_h$). Unmarked elements lower $p_d$ by one if the cost
+of dropping the top modes in direction $d$, per removed dof ($\mathrm{top}_d(u_h)/\Delta\mathrm{dof}$,
+or $(\mathrm{top}_d(u_h)\mathrm{top}_d(z_h))^{1/2}/\Delta\mathrm{dof}$ for \code{enrich-goal}), is below
+\code{hp\_coarsen} times the 20\% quantile of the chosen gains.
+
+\paragraph{Memory guard.} \code{max\_dofs=} stops before a refinement that, at the growth rate of
+the previous cycle, would exceed the given number of degrees of freedom. (A run without this
+limit, hp with DWR at about $2\cdot10^7$ dofs, where a $Q_2\times Q_2$ diagonal LU block costs about
+650 bytes per dof, exhausted the memory of a 24\,GB machine without swap.)
 
 %=====================================================================
 \section{The hyperforest library}\label{sec:hyperforest}
@@ -572,9 +678,10 @@ Case & Exact solution / setting & max nodal error \\
 \code{fresnel-eq} & $I=n^2I_b$ across a Fresnel interface (breaks to 0.75 without Fresnel) & $10^{-13}$ \\
 \code{diffuse-eq}, \code{brdf-eq} & $I\equiv1$ with diffuse / BRDF walls & $10^{-12}$ \\
 \code{hp\_random} & random per-element degrees $p_x\in\{1,2\}$, $p_s\in\{0,1,2\}$ & $10^{-11}$--$10^{-14}$ \\
+\code{estimators} & \code{linear} with the residual and the DWR estimator: $R$, the face terms and $\eta_E$ vanish, the enriched element problems ($p_x+1$, $p_s+1$, children) reproduce $u_h$, the adjoint element problem reproduces $z_h$, and $j\cdot u_h=z_h\cdot b$; distorted meshes (cycles in the flow graph), random degrees, both QoI weights & $10^{-13}$--$10^{-17}$ (rel.) \\
 \bottomrule
 \end{tabular}
-\caption{Exactness tests (39 \code{ctest} cases in the FlexRT build of \textsf{hyperforest}).}\label{tab:exact}
+\caption{Exactness tests (44 \code{ctest} cases in the FlexRT build of \textsf{hyperforest}).}\label{tab:exact}
 \end{table}
 
 \subsection{Searchlight}
@@ -734,7 +841,8 @@ Observations (Table~\ref{tab:rays}, Figure~\ref{fig:rays}):
 \item Local indicators cannot see the ray error: the spatial gradient indicator is uncorrelated or
   anti-correlated with the far-field error (Spearman $\rho\approx-0.05$), and the angular jump
   indicator peaks at the edges of rays while the error lies between them. The ray error is a
-  transported (pollution) error.
+  transported (pollution) error; Section~\ref{sec:estresults} targets it with a goal-oriented
+  estimator.
 \end{enumerate}
 
 \begin{figure}[ht]
@@ -788,7 +896,7 @@ hp removes redundant near-field angular dofs (78\% of the elements end with $p_s
 source; half the dofs of h-only for the same error), but no local hp criterion beats a well chosen
 uniform degree on both problems (Table~\ref{tab:hp}, Figure~\ref{fig:hp}). The decisive information
 is non-local, which motivates dual-weighted residual estimators \cite{BeckerRannacher2001,HoustonSuli2001}
-(Section~\ref{sec:outlook}).
+(Section~\ref{sec:estresults}).
 
 \begin{figure}[ht]
 \centering
@@ -796,6 +904,204 @@ is non-local, which motivates dual-weighted residual estimators \cite{BeckerRann
 \caption{hp-adaptivity in route C: errors for the searchlight and the box source, near-field share of
 the dofs, and the distribution of the degrees in the last cycle.}\label{fig:hp}
 \end{figure}
+
+\subsection{Estimators and goal-oriented adaptivity for ray effects}\label{sec:estresults}
+The estimators of Section~\ref{sec:estimators} are compared at equal numbers of degrees of freedom
+in 4D (8 ranks, $Q_1\times Q_1$ start, level 2 to \code{max\_level=9}, \code{max\_dofs=5e6};
+\code{runs/estimators/run\_all.sh}). Quantities of interest:
+\begin{itemize}[leftmargin=*]
+\item searchlight: a detector on the beam axis, \code{qoi=disk:0.85:0.6:0.05}, $J=0.010790$;
+\item box source, $\beta=1$: a detector inside the ray-effect region at $r=0.45$, $\theta=0.3$ from
+  the source centre ($J=0.0038545$), \code{qoi=disk:0.93:0.633:0.04}, and the ring average
+  \code{qoi=ring:0.45:0.04}.
+\end{itemize}
+Every run reports the error in the quantity of interest, so runs marked by the jump indicator can be
+compared with DWR-marked runs.
+
+\paragraph{Reliability of the estimators.} Table~\ref{tab:effectivity} lists the global
+effectivity indices over all cycles.
+\begin{table}[ht]
+\centering\small
+\begin{tabular}{@{}lp{4.0cm}p{5.6cm}@{}}
+\toprule
+ & searchlight & box source \\
+\midrule
+jump $\eta/\|I-I_h\|$ & 1.0--2.1, drifting & 1.27--1.78, slowly increasing \\
+residual $\eta/\|I-I_h\|$ & \textbf{0.89--1.15} & 1.88 $\to$ 0.91, monotone \\
+DWR, global $\tilde z$, DWR marking & 0.61--1.15 (8 of 9 cycles; $-0.16$ once) & 0.74--1.45 (4 of 8; in the others $|J-J_h|$ is only 0.3--3\% of $\sum|\eta_E|$) \\
+DWR, global $\tilde z$, hp + DWR & 1.00--1.08 (modal) & 0.74--1.37 (modal) \\
+DWR, local $\tilde z$ & 0.30--1.65, erratic & wrong sign in 3 of 8 cycles \\
+DWR, global $\tilde z$, jump-marked mesh & 0.61--1.25 & 0.27, 0.47, 1.13, $-5.7$, $-0.27$ \\
+ring $J$, global $\tilde z$ & -- & 0.63--1.26 (8 of 9) \\
+\bottomrule
+\end{tabular}
+\caption{Effectivity indices; for DWR $r(u_h)(\tilde z)/(J-J_h)$, which is meaningless where
+$J-J_h$ changes sign.}\label{tab:effectivity}
+\end{table}
+\begin{itemize}[leftmargin=*]
+\item The residual estimator is the most stable global $L^2$ estimator on both problems; the
+  effectivity of the jump estimator drifts by a factor of two.
+\item The reliability of DWR depends on the enriched adjoint. With the global $\tilde z$ the
+  effectivity is close to one. With local element problems it is off by $\pm60\%$ on the
+  searchlight and has the wrong sign on the box-source detector: the error of the adjoint is
+  itself transported. The narrow cone from the detector back to the source is smeared on coarse
+  angular cells, and element problems with smeared downwind data cannot recover it, the same
+  mechanism that hides the pollution error from local forward indicators.
+\item Even the global $\tilde z$ is unreliable when the mesh does not resolve the adjoint, as on the
+  jump-marked box-source meshes, which concentrate the resolution near the source. This is the
+  pre-asymptotic failure of goal-based indicators under ray effects reported by Dargaville et al.\
+  \cite{Dargaville2020}. With DWR marking the mesh resolves the adjoint cone after a few cycles.
+\item Per element (jump-marked runs, cycles 4--6, $1.6$--$6.8\cdot10^4$ elements), the jump and residual
+  indicators have Spearman correlations of 0.56--0.94 with the local phase-space error
+  $\|I-u_h\|^2_E$, also in the far field, and marking the top $N/15$ elements by them captures
+  57--94\% of the error captured by oracle marking. Their correlation with the far-field error of the
+  \emph{scalar flux} $|\phi_h-\phi|^2$ on a $256^2$ grid, however, decays to $\le0.35$ by cycle 6
+  (angular jump: $+0.74\to-0.27$). As in Section~\ref{sec:rays}, the ray error of $\phi$ lies between
+  the rays, where the local phase-space error is small: it is an effect of the angular integration.
+\end{itemize}
+
+\paragraph{Where to refine.} Table~\ref{tab:qoierr} and Figure~\ref{fig:estimators}.
+\begin{table}[ht]
+\centering\footnotesize\setlength{\tabcolsep}{4pt}
+\begin{tabular}{@{}lccccccccc@{}}
+\toprule
+ & \multicolumn{3}{c}{searchlight detector} & \multicolumn{3}{c}{box-source detector} & \multicolumn{3}{c}{box-source ring} \\
+\cmidrule(lr){2-4}\cmidrule(lr){5-7}\cmidrule(l){8-10}
+marking & 1.1M & 2.2M & 4.4M & 1.1--1.3M & 2.2--2.8M & 4.4M & 1.0--1.1M & 2.1--2.2M & 4.3--4.4M \\
+\midrule
+jump & 3.6e-3 & 1.2e-3 & 1.2e-4 & 6.1e-3 & 6.9e-3 & 1.5e-3 & 2.8e-3 & 5.6e-4 & 4.9e-5 \\
+residual & 3.1e-3 & 5.1e-4 & 1.8e-4 & 4.7e-2 & 4.4e-3 & 1.6e-2 & -- & -- & -- \\
+DWR, local $\tilde z$ & 2.6e-3 & 3.3e-4 & 1.9e-4 & 7.2e-3 & 1.7e-3 & -- & -- & -- & -- \\
+DWR, global $\tilde z$ & 1.1e-3 & 7.3e-4 & 3.5e-4 & \textbf{3.0e-4} & \textbf{4.9e-4} & -- & 3.1e-3 & 1.6e-4 & 4.7e-4 \\
+\bottomrule
+\end{tabular}
+\caption{Relative error $|J-J_h|/J$ of the quantity of interest, h-refinement with $Q_1\times Q_1$.
+Single values are affected by sign changes of $J-J_h$; see Figure~\ref{fig:estimators} for the
+curves. DWR runs stop earlier at the same \code{max\_dofs} because their meshes grow faster.}\label{tab:qoierr}
+\end{table}
+\begin{itemize}[leftmargin=*]
+\item \textbf{Box-source detector (ray effects): DWR with the global enriched adjoint is better than
+  jump marking by more than an order of magnitude}: $3.0\cdot10^{-4}$ at 1.3M dofs against
+  $6.1\cdot10^{-3}$ at 1.1M. Jump marking reaches $1.5\cdot10^{-3}$ only at 4.4M; DWR reaches
+  $1.6\cdot10^{-3}$ at 0.65M, with about seven times fewer degrees of freedom. DWR refines the band
+  between source and detector (Figure~\ref{fig:angres}), i.e.\ the adjoint cone, whose required angular
+  width is about (source size)/(distance); jump marking piles the resolution up near the source. As
+  expected for goal-oriented refinement, the far-field error (0.37) and the circle error (0.20) of
+  the DWR runs hardly decrease.
+\item Searchlight: the indicators do not differ systematically at the detector, which lies on the beam
+  axis where the jump indicator refines anyway; the global scalar-flux error of DWR is 2--3 times
+  larger.
+\item Ring average: no gain from DWR. Rays redistribute the flux in the azimuthal direction and leave
+  the ring integral almost unchanged, so ray effects must be targeted by local detectors (or several
+  of them), not by a ring average.
+\item DWR with the local $\tilde z$ is 3--20 times worse than with the global $\tilde z$ on the
+  box-source detector.
+\item The residual indicator gives the smallest global scalar-flux error on the searchlight
+  ($4.5\cdot10^{-3}$ at 4.6M against $6.8\cdot10^{-3}$), but refines the source edges more and is worse
+  on the box source in some cycles.
+\end{itemize}
+
+\begin{figure}[ht]
+\centering
+\includegraphics[width=\textwidth]{estimators.png}
+\caption{h-refinement with different marking indicators. Top: searchlight (detector error, scalar-flux
+and intensity errors, effectivity indices). Bottom: box source, $\beta=1$ (detector error, ring
+error, far-field error $r>0.2$, error on the circle $r=0.45$, effectivity indices).}\label{fig:estimators}
+\end{figure}
+
+\begin{figure}[ht]
+\centering
+\includegraphics[width=\textwidth]{angular_resolution.png}
+\caption{Box source, $\beta=1$: angular resolution ($\log_2$ of the number of angular elements over
+each spatial point) for jump marking (2.2M dofs), DWR for the detector (circle, 2.8M) and DWR for the
+ring average (dashed, 2.1M). The source is the red square.}\label{fig:angres}
+\end{figure}
+
+\paragraph{How to refine.} Table~\ref{tab:hpdecision} and Figure~\ref{fig:hpest} compare the hp rules
+(uniform $p_x=2$ for reference).
+\begin{table}[ht]
+\centering\footnotesize\setlength{\tabcolsep}{4pt}
+\begin{tabular}{@{}lccccl@{}}
+\toprule
+marking, rule & $\phi$ & $I$ & detector & $\sum_E|\eta_E|/J$ & degrees $(p_x,p_s)$, last cycle \\
+\midrule
+jump, h & 8.8e-3 & 2.5e-2 & 1.2e-3 & -- & (1,1) \\
+jump, h, $p_x=2$ & 2.6e-3 & 2.5e-2 & 8.9e-4 & -- & (2,1) \\
+jump, hp modal & 8.7e-3 & 4.4e-2 & 3.8e-3 & -- & (1,0) 37\%, (1,1) 57\% \\
+jump, hp enrich & \textbf{2.6e-3} & \textbf{6.2e-3} & 4e-5 & -- & (2,2) 82--86\% \\
+DWR, h & 2.4e-2 & 7.8e-2 & 7.3e-4 & 2.2e-2 & (1,1) \\
+DWR, hp modal & 2.3e-2 & 1.1e-1 & 1.3e-3 & 3.0e-2 & \\
+DWR, hp enrich-goal & 8.0e-3 & 6.0e-2 & 1.7e-4 (3.0M) & \textbf{1.3e-3} (3.0M) & (2,2) 77\%, (2,1) 19\% \\
+\bottomrule
+\end{tabular}
+\caption{Searchlight at about $2.3\cdot10^6$ dofs: relative errors of the scalar flux, the intensity and
+the detector, and the DWR bound.}\label{tab:hpdecision}
+\end{table}
+\begin{itemize}[leftmargin=*]
+\item \textbf{Searchlight: the enrichment prediction is the first hp rule that beats uniform $p_x=2$ on
+  this problem}: the same scalar-flux error and a 3--4 times smaller intensity error (4.9M dofs:
+  $\phi$ $1.8\cdot10^{-3}$, $I$ $5.5\cdot10^{-3}$; uniform $p_x=2$ at 5.0M: $2.1\cdot10^{-3}$,
+  $1.8\cdot10^{-2}$). It raises more than 80\% of the elements to $Q_2\times Q_2$: the beam is a smooth
+  $\cos^2$ profile in space and angle, and the element problems measure the gain of a higher degree
+  directly. The modal rule of Section~\ref{sec:hp} only lowers $p_s$ here.
+\item Searchlight with DWR marking: with \code{enrich-goal} the DWR bound is 10--17 times smaller than
+  with h-refinement ($1.3\cdot10^{-3}$ at 3.0M against $2.2\cdot10^{-2}$--$1.3\cdot10^{-2}$ at 2.2--4.6M),
+  and the detector error at 1.4M, $9.2\cdot10^{-5}$, is the smallest of all runs.
+\item Box source, jump marking, about 1.2M dofs: \code{enrich} is best in all three ray measures
+  (far field $1.1\cdot10^{-2}$, circle $8.9\cdot10^{-3}$, excess TV 1.6; h: $1.9\cdot10^{-2}$,
+  $2.3\cdot10^{-2}$, 2.7; $p_x=2$: $1.65\cdot10^{-2}$, $1.45\cdot10^{-2}$, 2.2), but the differences
+  vanish by 2.5M. The far-field measures are not monotone under refinement (rays are sharpened), so
+  this comparison only shows that \code{enrich} is not worse than the other rules.
+\item Box-source detector with DWR marking: the rules cannot be distinguished. The actual errors change
+  sign between $10^{-4}$ and $10^{-3}$; the DWR bound of \code{enrich-goal} is the smallest
+  ($1.4\cdot10^{-2}$ at 2.4M against $5.1\cdot10^{-2}$ for h at 2.8M), but this does not translate into
+  a smaller error at this scale. \code{enrich-goal} raises mainly $p_x$ here: at $p_s=1$ the element
+  problems see little gain from angular enrichment, because the angular error in the direction of the
+  detector comes from wide upstream angular cells.
+\end{itemize}
+
+\begin{figure}[ht]
+\centering
+\includegraphics[width=\textwidth]{../../hyperforest/runs/estimators/hp.png}
+\caption{hp decision rules with jump and DWR marking. Top: searchlight (detector error, DWR bound,
+scalar-flux and intensity errors). Bottom: box source (detector error, DWR bound, far-field error,
+error on the circle $r=0.45$ and excess total variation).}\label{fig:hpest}
+\end{figure}
+
+\paragraph{Cost.} The global enriched adjoint dominates: its element solves cost 6--25 times the
+forward assembly and solve (searchlight with h-DWR: 54\,s of 56\,s in goal estimation, against
+2.2\,s for the forward part of the jump run; box source 15.5\,s against 2.7\,s, 8 ranks). With hp the
+enriched element problems of $Q_2\times Q_2$ elements are $Q_3\times Q_3$ (256 dofs); hp modal with
+DWR takes 190\,s on the searchlight. The local $\tilde z$ is four times cheaper but unreliable; the
+enrichment prediction itself costs 1--2.5\,s over all cycles. Peak memory stays below 5.5\,GB.
+Possible savings: enriching only in angle or only in space, a pipelined reverse sweep (exactly one
+element solve per element instead of 1.1--3.0), matrix-free element solves exploiting the tensor
+product, and starting from the previous cycle's $\tilde z$.
+
+\paragraph{Summary.}
+\begin{enumerate}[leftmargin=*]
+\item Ray effects are transported errors and can only be targeted with non-local information. DWR with
+  a globally enriched adjoint reaches a detector in the ray-effect region with about seven times fewer
+  degrees of freedom than jump marking, by resolving the adjoint cone.
+\item The enriched adjoint must be global, since the adjoint error is itself transported, and the mesh
+  must resolve the adjoint; DWR marking achieves the latter after a few cycles.
+\item One quantity of interest targets one detector. A ring average is insensitive to ray effects, and
+  DWR makes the far-field error worse. Suppressing ray effects \emph{everywhere} requires
+  multi-target DWR \cite{Hartmann2008} or a first-collision decomposition (Section~\ref{sec:outlook}).
+\item Local indicators correlate well with the local phase-space error but not with the far-field
+  error of the scalar flux. The residual estimator is the most reliable global $L^2$ estimator
+  (effectivity 0.9--1.15 on the searchlight).
+\item The enrichment prediction is the first hp rule in this code that clearly beats uniform $p_x=2$
+  on the searchlight, and is comparable to the other rules on the box source. Weighted by the adjoint,
+  it reduces the DWR bound by 3.5--17 times, which on the box-source detector did not translate into
+  a smaller actual error at the sizes tested.
+\end{enumerate}
+DWR-driven space--angle hp-adaptivity for transport \cite{HoustonSuli2001,Hall2017} and the
+pre-asymptotic difficulty of goal-based methods under ray effects \cite{Dargaville2020} are known.
+What may be new are the details: a fully local 4D/5D phase-space forest; upwind element problems
+for the $h/p_x/p_s$ prediction, weighted by the adjoint; and a quantitative comparison of local and
+global enriched adjoints on a ray-effect benchmark with an exact solution.
+\todo{Check the literature again before claiming novelty.}
 
 \subsection{Optics}
 \paragraph{Exact ray tracing.} Mirror boxes and graded-index searchlights are compared with exact
@@ -873,12 +1179,15 @@ simulation gives a makespan of about twice the largest per-rank work.
 \section{Limitations and outlook}\label{sec:outlook}
 %=====================================================================
 \begin{itemize}[leftmargin=*]
-\item \textbf{Estimators.} Ray effects and most of the remaining error are pollution errors transported
-  from upstream. A dual-weighted residual estimator for a far-field quantity of interest, whose
-  adjoint is a reversed sweep, combined with \emph{local enrichment prediction} (element problems with
-  fixed upwind inflow solved with $p_x+1$, $p_s+1$ or an $h$-split) is under development.
-  Learned (AI) estimators for the $h/p_x/p_s$ decision, e.g.\ graph networks passing messages along
-  the sweep graph, are a further direction \cite{Wallwork2022}.
+\item \textbf{Estimators.} DWR with a globally enriched adjoint and the enrichment prediction
+  (Sections~\ref{sec:estimators} and~\ref{sec:estresults}) target one detector at a time. Next steps:
+  multi-target DWR with several detectors combined into one functional \cite{Hartmann2008}, to
+  suppress ray effects in a whole region; support for scattering, graded media and reflecting walls
+  in the adjoint and the element problems; a pipelined reverse sweep and matrix-free element solves
+  to reduce the 6--25-fold cost of the enriched adjoint; enriched adjoints in angle only. Learned (AI)
+  estimators for the $h/p_x/p_s$ decision, e.g.\ graph networks passing messages along the sweep
+  graph and trained on the exact local errors that the benchmarks provide, are a further direction
+  \cite{Wallwork2022}.
 \item \textbf{Ray-effect remedies.} First-collision decomposition (uncollided part on a locally refined
   phase-space mesh, collided part with coarse angle and high $p_s$) is to be compared with quadrature
   rotation \cite{Camminady2019}, artificial scattering \cite{Frank2020} and filtered $P_N$
@@ -902,7 +1211,7 @@ simulation gives a makespan of about twice the largest per-rank work.
 \item Repositories: FlexRT (application, branch \code{hyperforest}, synchronized to \code{main}) and
   \textsf{hyperforest} (library). deal.II 9.5.2 with MPI, TBB, METIS and LAPACK.
 \item Build and tests: \code{cmake -G Ninja -DCMAKE\_BUILD\_TYPE=Release ..; ninja; ctest}
-  (39 tests for the FlexRT build of \textsf{hyperforest}, 12 for the standalone library).
+  (44 tests for the FlexRT build of \textsf{hyperforest}, 12 for the standalone library).
 \item Typical runs:
 {\small
 \begin{verbatim}
@@ -911,7 +1220,16 @@ mpirun -np 8 ./rte_phase_space case=source beta=1 cycles=10 level=2 # box source
 mpirun -np 8 ./rte_phase_space case=grin-slab2 mesh=layers:2 \
                                coarse=mirror uniform=1               # trapped light
 ./hyper_RTE_space_angle_adaptive space-angle cycles=8                # route A
+mpirun -np 8 ./rte_phase_space case=source qoi=disk:0.93:0.633:0.04 \
+             estimator=dwr dwr_adjoint=global max_dofs=5e6 \
+             cycles=30 level=2 max_level=9                           # DWR, detector
+mpirun -np 8 ./rte_phase_space hp=1 hp_rule=enrich max_dofs=5e6 \
+             cycles=30 level=2 max_level=9                           # hp, enrichment
+cd hyperforest/runs/estimators && ./run_all.sh # all comparisons (~15 min)
 \end{verbatim}}
+\item Every estimator run goes through \code{runs/estimators/safe\_run.sh}, which kills the solver
+  when the resident memory of all its processes exceeds \code{MEM\_LIMIT\_MB} (6000 by default,
+  9000 in \code{run\_all.sh}). Always set \code{max\_dofs=} for adaptive runs with hp or DWR.
 \item Result tables, figures and Chinese write-ups: \code{runs/*/README.md},
   \code{hyperforest/README.md}, \code{CHANGES.md}.
 \end{itemize}
