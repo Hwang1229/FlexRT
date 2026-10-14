@@ -142,10 +142,14 @@ namespace PhaseSpaceRTE
     // the marking indicator, the quantity of interest of the dual-weighted
     // residual, how its enriched adjoint is computed, and the hp decision
     std::string  estimator   = "jump";  // jump | residual | dwr
-    std::string  qoi         = "";      // disk:<x0>:<y0>:<r> | ring:<r0>:<w> (smooth weights, mean scalar flux)
+    std::string  qoi         = "";      // disk:<x0>:<y0>:<r> | ring:<r0>:<w> | far|efar:<r0>:<w> (mean scalar flux / its error)
+    std::string  src         = "";      // case=source: the source boxes (tag)
     std::string  dwr_adjoint = "local"; // enriched adjoint of the weights: local (element problems) | global
     std::string  hp_rule     = "modal"; // modal | enrich (local enrichment prediction) | enrich-goal
     bool         est_out     = false;   // per element indicators and true errors (diagnostics)
+    bool         ai_out      = false;   // training data for learned estimators (ai_output())
+    bool         vtk         = true;    // field output (output(), probes(), indicator_grid())
+    std::string  ai_cmd      = "";      // estimator=external: <ai_cmd> <nodes file> <output file>
     double       max_dofs    = 0;       // > 0: no refinement that would exceed this many dofs
     std::string  output    = "runs";
   };
@@ -699,6 +703,7 @@ namespace PhaseSpaceRTE
     void enriched_adjoint();
     void goal_estimate(const unsigned int cycle, const double I_err, const double I_norm);
     void est_output(const unsigned int cycle) const;
+    void ai_output(const unsigned int cycle) const; // ai_out=1: training data for learned estimators
 
     // a DG function on the mesh as the local problems see it: coefficients of
     // the owned and the ghost elements and their degree codes (+ shift)
@@ -4116,7 +4121,7 @@ namespace PhaseSpaceRTE
       AssertThrow(v.size() == 2, ExcMessage("qoi=ring:<r0>:<w>"));
       qoi.type = 2;
       for (int d = 0; d < dx; ++d)
-        qoi.c[d] = data.test_case == ProblemData<dx>::Case::source ? 0.5 * (data.source_lo + data.source_hi) : 0.5;
+        qoi.c[d] = data.test_case == ProblemData<dx>::Case::source ? data.source_centre(d) : 0.5;
       qoi.r = v[0];
       qoi.w = v[1];
       AssertThrow(qoi.w > 0 && qoi.w < qoi.r, ExcMessage("qoi ring: 0 < w < r0"));
@@ -4129,7 +4134,7 @@ namespace PhaseSpaceRTE
       qoi.type     = 3;
       qoi.enriched = kind == "efar";
       for (int d = 0; d < dx; ++d)
-        qoi.c[d] = data.test_case == ProblemData<dx>::Case::source ? 0.5 * (data.source_lo + data.source_hi) : 0.5;
+        qoi.c[d] = data.test_case == ProblemData<dx>::Case::source ? data.source_centre(d) : 0.5;
       qoi.r = v[0];
       qoi.w = v[1];
       qoi.W = 1;
@@ -4779,13 +4784,16 @@ namespace PhaseSpaceRTE
       if (SpaceAngle::axis_parallel_box(corners, lo, hi))
         for (int d = 0; d < dx; ++d)
         {
-          for (const double e : {data.source_lo, data.source_hi})
-          {
-            const double t = (e - lo[d]) / (hi[d] - lo[d]);
-            if (t > 1e-12 && t < 1.0 - 1e-12)
-              br[d].push_back(t);
-          }
+          data.for_each_source_box([&](const typename ProblemData<dx>::SourceBox &b) {
+            for (const double e : {b.lo[d], b.hi[d]})
+            {
+              const double t = (e - lo[d]) / (hi[d] - lo[d]);
+              if (t > 1e-12 && t < 1.0 - 1e-12)
+                br[d].push_back(t);
+            }
+          });
           std::sort(br[d].begin(), br[d].end());
+          br[d].erase(std::unique(br[d].begin(), br[d].end()), br[d].end());
         }
     }
     const QGauss<1> &                   g1 = gauss1[m];
@@ -5485,6 +5493,28 @@ namespace PhaseSpaceRTE
     }
     if (prm.est_out)
       est_output(cycle);
+    if (prm.ai_out)
+      ai_output(cycle);
+    // estimator=external (learned estimators): rank 0 runs <ai_cmd> <nodes
+    // file of ai_output()> <file>, which writes one float64 indicator per
+    // element in the global order; all ranks read their part
+    if (prm.estimator == "external")
+    {
+      TimerOutput::Scope t(timer, "goal: external estimator");
+      const std::string  nodes = prm.output + "/ai-" + tag + "-cycle" + std::to_string(cycle) + ".nodes";
+      const std::string  pred  = prm.output + "/ai-" + tag + "-cycle" + std::to_string(cycle) + ".pred";
+      int                status = 0;
+      if (rank == 0)
+        status = std::system((prm.ai_cmd + " '" + nodes + "' '" + pred + "'").c_str());
+      MPI_Bcast(&status, 1, MPI_INT, 0, comm);
+      AssertThrow(status == 0, ExcMessage("estimator=external: " + prm.ai_cmd + " failed"));
+      std::ifstream in(pred, std::ios::binary);
+      AssertThrow(in.good(), ExcMessage("estimator=external: no " + pred));
+      ind.assign(N, 0.0);
+      in.seekg(std::streamoff(forest->global_index(0) * sizeof(double)));
+      in.read(reinterpret_cast<char *>(ind.data()), N * sizeof(double));
+      AssertThrow(in.gcount() == std::streamsize(N * sizeof(double)), ExcMessage("estimator=external: short " + pred));
+    }
   }
 
 
@@ -5579,6 +5609,200 @@ namespace PhaseSpaceRTE
         out << (j ? "," : "") << all[k + j];
       out << '\n';
     }
+  }
+
+
+  // ai_out=1: training data for learned estimators, after goal_estimate()
+  // (rank 0 writes; float64, row major):
+  //   <output>/ai-<tag>-cycle<k>.nodes  one row per element (AI_NODE_COLUMNS)
+  //   <output>/ai-<tag>-cycle<k>.edges  one row per upwind coupling j -> i
+  //                                     (AI_EDGE_COLUMNS): face of i, level
+  //                                     difference, Frobenius norm of the block
+  //   <output>/ai-<tag>.json            the columns
+  // Features are cheap at run time (geometry, data, u_h, jump / residual
+  // indicators, modal energies); labels: the DWR contribution eta_K of the
+  // quantity of interest (qoi=efar / far: of the scalar-flux error) and the
+  // true local error ||I - u_h||^2_K when the exact solution is known.
+  template <int dx>
+  void Problem<dx>::ai_output(const unsigned int cycle) const
+  {
+    static const char *node_columns[] = {"gid",      "x",        "y",       "phi",      "mu",      "hphi",
+                                         "hmu",      "hx",       "level",   "px",       "ps",      "beta_hx",
+                                         "q_mean",   "u_mean",   "u_rms",   "eta_jump2", "eta_jump2_x",
+                                         "eta_res2", "top_x",    "top_s",   "decay_x",  "decay_s", "phi_h",
+                                         "eta_goal", "err2",     "measure"};
+    static const char *edge_columns[] = {"src_gid", "dst_gid", "axis", "side", "dlevel", "block_norm"};
+    constexpr int      nf = sizeof(node_columns) / sizeof(node_columns[0]);
+    constexpr int      ne = sizeof(edge_columns) / sizeof(edge_columns[0]);
+    const bool         exact = (data.test_case == ProblemData<dx>::Case::searchlight ||
+                        data.test_case == ProblemData<dx>::Case::source) &&
+                       data.has_exact_solution();
+    const bool          goal = qoi.type > 0;
+    std::vector<double> coef;
+    compute_moment_coefficients(solution, coef);
+    std::vector<double> nodes, edges, vm(nXm);
+    nodes.reserve(size_t(forest->n_local()) * nf);
+    for (int32_t i = 0; i < forest->n_local(); ++i)
+    {
+      const CellD &      c  = forest->local_cell(i);
+      const Geo          g  = geo(c);
+      const AngularData &AD = ang[ang_of[i]];
+      const ElementFE &  E  = efe(i);
+      const double *     u  = ldofs(solution, i);
+      const double       hphi = AD.hi[0] - AD.lo[0], hmu = AD.hi[1] - AD.lo[1];
+      // mean and true error by a Gauss rule with m points per axis
+      const unsigned int m  = std::max(E.px, E.ps) + (exact ? 3 : 1);
+      const QGauss<1> &  gq = gauss1[m];
+      unsigned int       np = 1;
+      for (int d = 0; d < D; ++d)
+        np *= m;
+      double mean = 0, meas = 0, err = 0;
+      for (unsigned int q = 0; q < np; ++q)
+      {
+        double       xi[D], w = 1;
+        unsigned int r = q;
+        for (int d = 0; d < D; ++d)
+        {
+          xi[d] = gq.point(r % m)[0];
+          w *= gq.weight(r % m);
+          r /= m;
+        }
+        Point<dx>     x;
+        Tensor<2, dx> J;
+        map(g, xi, x, J);
+        const double jw = w * determinant(J) * hphi * hmu, v = E.fe.value(u, xi);
+        mean += jw * v;
+        meas += jw;
+        if (exact)
+        {
+          const double e = data.exact_intensity(x, AD.lo[0] + xi[dx] * hphi, AD.lo[1] + xi[dx + 1] * hmu) - v;
+          err += jw * e * e;
+        }
+      }
+      double        xc[dx];
+      Point<dx>     x;
+      Tensor<2, dx> J;
+      for (int d = 0; d < dx; ++d)
+        xc[d] = 0.5;
+      map(g, xc, x, J);
+      const double hx = std::pow(std::abs(determinant(J)), 1.0 / dx);
+      // mean emission density on the spatial cell (axis-parallel cells)
+      double q_mean = 0;
+      if (data.test_case == ProblemData<dx>::Case::source)
+      {
+        Point<dx> corners[1 << dx], lo, hi;
+        for (int v = 0; v < (1 << dx); ++v)
+        {
+          double xr[dx];
+          for (int d = 0; d < dx; ++d)
+            xr[d] = (v >> d) & 1;
+          Tensor<2, dx> Jv;
+          map(g, xr, corners[v], Jv);
+        }
+        if (SpaceAngle::axis_parallel_box(corners, lo, hi))
+        {
+          std::vector<Point<dx>> xs;
+          std::vector<double>    ws;
+          data.source_quadrature(lo, hi, xs, ws);
+          double area = 1;
+          for (int d = 0; d < dx; ++d)
+            area *= hi[d] - lo[d];
+          for (const double w : ws)
+            q_mean += data.source_Q / (4 * numbers::PI) * w / area;
+        }
+      }
+      else
+        q_mean = data.q_source;
+      // phi_h at the centre of the spatial cell (moment mesh)
+      mX->values(xc, vm.data());
+      double phih = 0;
+      for (unsigned int k = 0; k < nXm; ++k)
+        phih += coef[(size_t(knode[i]) * nXm + k) * n_mom] * vm[k];
+      phih *= std::sqrt(4 * numbers::PI);
+      const ModalSplit &ms     = modal[i];
+      const double      row[nf] = {double(forest->global_index(i)),
+                              x[0],
+                              x[1],
+                              0.5 * (AD.lo[0] + AD.hi[0]),
+                              0.5 * (AD.lo[1] + AD.hi[1]),
+                              hphi,
+                              hmu,
+                              hx,
+                              double(c.level),
+                              double(E.px),
+                              double(E.ps),
+                              data.beta * hx,
+                              q_mean,
+                              mean / meas,
+                              std::sqrt(ms.total / meas),
+                              eta2[i],
+                              eta2_space[i],
+                              eta_res2.empty() ? 0.0 : eta_res2[i],
+                              ms.top_x,
+                              ms.top_s,
+                              ms.decay_x,
+                              ms.decay_s,
+                              phih,
+                              goal ? eta_dwr[i] : std::numeric_limits<double>::quiet_NaN(),
+                              exact ? err : std::numeric_limits<double>::quiet_NaN(),
+                              meas};
+      nodes.insert(nodes.end(), row, row + nf);
+      for (int64_t k = row_start[i]; k < row_start[i + 1]; ++k)
+      {
+        const OffBlock &ob = offs[k];
+        const int64_t   src =
+          ob.col >= 0 ? forest->global_index(ob.col) : forest->ghost_global_index(-ob.col - 1);
+        const int    lev = ob.col >= 0 ? forest->local_cell(ob.col).level : forest->ghost_cells()[-ob.col - 1].level;
+        const size_t nb  = E.face_dofs[ob.frow].size() * cfe(ob.col).face_dofs[ob.fcol].size();
+        double       bn  = 0;
+        for (size_t t = 0; t < nb; ++t)
+          bn += off_vals[ob.offset + t] * off_vals[ob.offset + t];
+        const double erow[ne] = {double(src), row[0], double(ob.frow / 2), double(ob.frow % 2),
+                                 double(lev - c.level), std::sqrt(bn)};
+        edges.insert(edges.end(), erow, erow + ne);
+      }
+    }
+    const auto gather = [&](const std::vector<double> &mine, std::vector<double> &all) {
+      const unsigned int P = Utilities::MPI::n_mpi_processes(comm);
+      long long          cnt = mine.size();
+      std::vector<long long> counts(P);
+      MPI_Gather(&cnt, 1, MPI_LONG_LONG, counts.data(), 1, MPI_LONG_LONG, 0, comm);
+      if (rank == 0)
+      {
+        long long tot = 0;
+        for (const auto n : counts)
+          tot += n;
+        all.resize(tot);
+        std::copy(mine.begin(), mine.end(), all.begin());
+        long long off = cnt;
+        for (unsigned int r = 1; r < P; ++r)
+        {
+          MPI_Recv(all.data() + off, int(counts[r]), MPI_DOUBLE, r, 77, comm, MPI_STATUS_IGNORE);
+          off += counts[r];
+        }
+      }
+      else
+        MPI_Send(mine.data(), int(cnt), MPI_DOUBLE, 0, 77, comm);
+    };
+    std::vector<double> all_nodes, all_edges;
+    gather(nodes, all_nodes);
+    gather(edges, all_edges);
+    if (rank != 0)
+      return;
+    const std::string base = prm.output + "/ai-" + tag;
+    std::ofstream(base + "-cycle" + std::to_string(cycle) + ".nodes", std::ios::binary)
+      .write(reinterpret_cast<const char *>(all_nodes.data()), all_nodes.size() * sizeof(double));
+    std::ofstream(base + "-cycle" + std::to_string(cycle) + ".edges", std::ios::binary)
+      .write(reinterpret_cast<const char *>(all_edges.data()), all_edges.size() * sizeof(double));
+    std::ofstream js(base + ".json");
+    js << "{\"node_columns\": [";
+    for (int j = 0; j < nf; ++j)
+      js << (j ? ", " : "") << '"' << node_columns[j] << '"';
+    js << "], \"edge_columns\": [";
+    for (int j = 0; j < ne; ++j)
+      js << (j ? ", " : "") << '"' << edge_columns[j] << '"';
+    js << "], \"qoi\": \"" << prm.qoi << "\", \"src\": \"" << prm.src << "\", \"beta\": " << data.beta
+       << ", \"case\": \"" << prm.test_case << "\"}\n";
   }
 
 
@@ -7068,7 +7292,6 @@ namespace PhaseSpaceRTE
   template <int dx>
   void Problem<dx>::hp_stats(const unsigned int cycle) const
   {
-    const double c0 = 0.5 * (data.source_lo + data.source_hi);
     std::map<unsigned int, std::array<double, 4>> by; // code -> elements, dofs, near elements, near dofs
     for (int32_t i = 0; i < forest->n_local(); ++i)
     {
@@ -7081,7 +7304,7 @@ namespace PhaseSpaceRTE
       map(g, xc, x, J);
       double r2 = 0;
       for (int d = 0; d < dx; ++d)
-        r2 += (x[d] - c0) * (x[d] - c0);
+        r2 += (x[d] - data.source_centre(d)) * (x[d] - data.source_centre(d));
       auto &v = by[dcode[i]];
       v[0] += 1;
       v[1] += efe(i).n;
@@ -7132,7 +7355,14 @@ namespace PhaseSpaceRTE
     {
       std::ostringstream b;
       b << "-beta" << data.beta;
-      if (data.source_lo != 0.4375 || data.source_hi != 0.5625)
+      if (!data.source_boxes.empty())
+      {
+        std::string spec = prm.src;
+        std::replace(spec.begin(), spec.end(), ':', '_');
+        std::replace(spec.begin(), spec.end(), '/', '-');
+        b << "-src" << spec;
+      }
+      else if (data.source_lo != 0.4375 || data.source_hi != 0.5625)
         b << "-src" << data.source_lo << "_" << data.source_hi;
       tag += b.str();
     }
@@ -7241,20 +7471,23 @@ namespace PhaseSpaceRTE
         table << cycle << ',' << forest->n_global() << ',' << dofs << ',' << ml << ',' << its << ','
               << (pn > 0 ? pe / pn : 0.0) << ',' << (in > 0 ? ie / in : 0.0) << ',' << me << ','
               << clock.wall_time() << ',' << phi_err_fine << std::endl;
-      output(cycle);
-      probes(cycle);
+      if (prm.vtk)
+      {
+        output(cycle);
+        probes(cycle);
+      }
       if (data.test_case == ProblemData<dx>::Case::source)
         ray_effect_output(cycle);
       if (data.test_case == ProblemData<dx>::Case::source || prm.hp || prm.degrees != "uniform")
         hp_stats(cycle);
-      const bool goal_mode = prm.estimator != "jump" || qoi.type > 0 || prm.est_out;
+      const bool goal_mode = prm.estimator != "jump" || qoi.type > 0 || prm.est_out || prm.ai_out;
       if (cycle + 1 < prm.cycles || prm.split_out || goal_mode)
         estimate();
       if (goal_mode)
         goal_estimate(cycle, ie, in);
       if (prm.split_out)
         split_output(cycle);
-      if (cycle + 1 < prm.cycles && dx == 2 && data.test_case == ProblemData<dx>::Case::source)
+      if (cycle + 1 < prm.cycles && dx == 2 && data.test_case == ProblemData<dx>::Case::source && prm.vtk)
         indicator_grid(cycle);
     }
     timer.print_wall_time_statistics(comm);
@@ -7301,12 +7534,20 @@ namespace PhaseSpaceRTE
     prm.split_out  = arg["split_out"] == "1";
     prm.estimator   = arg["estimator"];
     prm.qoi         = arg["qoi"];
+    prm.src         = arg["src"];
     prm.dwr_adjoint = arg["dwr_adjoint"];
     prm.hp_rule     = arg["hp_rule"];
     prm.est_out     = arg["est_out"] == "1";
+    prm.ai_out      = arg["ai_out"] == "1";
+    prm.vtk         = arg["vtk"] != "0";
+    prm.ai_cmd      = arg["ai_cmd"];
+    if (prm.estimator == "external")
+      prm.ai_out = true;
     prm.max_dofs    = std::stod(arg["max_dofs"]);
-    AssertThrow(prm.estimator == "jump" || prm.estimator == "residual" || prm.estimator == "dwr",
-                ExcMessage("estimator=jump|residual|dwr"));
+    AssertThrow(prm.estimator == "jump" || prm.estimator == "residual" || prm.estimator == "dwr" ||
+                  prm.estimator == "external",
+                ExcMessage("estimator=jump|residual|dwr|external"));
+    AssertThrow(prm.estimator != "external" || !prm.ai_cmd.empty(), ExcMessage("estimator=external needs ai_cmd=..."));
     AssertThrow(prm.estimator != "dwr" || !prm.qoi.empty(), ExcMessage("estimator=dwr needs qoi=..."));
     AssertThrow(prm.dwr_adjoint == "local" || prm.dwr_adjoint == "global", ExcMessage("dwr_adjoint=local|global"));
     AssertThrow(prm.hp_rule == "modal" || prm.hp_rule == "enrich" || prm.hp_rule == "enrich-goal",
@@ -7363,12 +7604,45 @@ namespace PhaseSpaceRTE
     else if (prm.test_case == "source")
     {
       // ray-effect benchmark: isotropic box source [lo, hi]^dx (src=lo:hi),
-      // vacuum walls, exact uncollided flux (rte_space_angle_common.h)
+      // or several boxes with their emission densities
+      // (src=x0:x1:y0:y1[:z0:z1]:Q/...), vacuum walls, exact uncollided flux
+      // (rte_space_angle_common.h)
       data.test_case = ProblemData<dx>::Case::source;
-      const auto c   = arg["src"].find(':');
-      AssertThrow(c != std::string::npos, ExcMessage("src=<lo>:<hi>"));
-      data.source_lo = std::stod(arg["src"].substr(0, c));
-      data.source_hi = std::stod(arg["src"].substr(c + 1));
+      std::vector<std::vector<double>> boxes;
+      {
+        std::stringstream bs(arg["src"]);
+        std::string       box, item;
+        while (std::getline(bs, box, '/'))
+        {
+          boxes.emplace_back();
+          std::stringstream is(box);
+          while (std::getline(is, item, ':'))
+            boxes.back().push_back(std::stod(item));
+        }
+      }
+      if (boxes.size() == 1 && boxes[0].size() == 2)
+      {
+        data.source_lo = boxes[0][0];
+        data.source_hi = boxes[0][1];
+      }
+      else
+      {
+        data.source_Q = 1.0;
+        for (const auto &v : boxes)
+        {
+          AssertThrow(v.size() == 2 * dx + 1, ExcMessage("src=<lo>:<hi> or src=x0:x1:y0:y1" +
+                                                         std::string(dx == 3 ? ":z0:z1" : "") + ":Q/..."));
+          typename ProblemData<dx>::SourceBox b;
+          for (int d = 0; d < dx; ++d)
+          {
+            b.lo[d] = v[2 * d];
+            b.hi[d] = v[2 * d + 1];
+            AssertThrow(0 <= b.lo[d] && b.lo[d] < b.hi[d] && b.hi[d] <= 1, ExcMessage("src: boxes in the unit square"));
+          }
+          b.Q = v[2 * dx];
+          data.source_boxes.push_back(b);
+        }
+      }
     }
     Optics<dx> optics;
     AssertThrow(arg["brdf"] == "norm" || arg["brdf"] == "literal", ExcMessage("brdf=norm|literal"));
@@ -7849,7 +8123,8 @@ int main(int argc, char **argv)
       {"px_max", ""},     {"ps_min", "0"},         {"ps_max", ""},     {"hp_split", "jump"},
       {"hp_smooth", "0.5"}, {"hp_coarsen", "0.05"}, {"split_out", "0"},
       {"estimator", "jump"}, {"qoi", ""},           {"dwr_adjoint", "local"}, {"hp_rule", "modal"},
-      {"est_out", "0"},   {"max_dofs", "0"}};
+      {"est_out", "0"},   {"ai_out", "0"},     {"vtk", "1"},       {"ai_cmd", ""},
+      {"max_dofs", "0"}};
     for (int i = 1; i < argc; ++i)
     {
       const std::string a   = argv[i];
@@ -7867,7 +8142,7 @@ int main(int argc, char **argv)
                                      " [hp=0|1] [degrees=uniform|random] [px_max=2] [ps_min=0] [ps_max=2]"
                                      " [hp_split=jump|modal] [hp_smooth=0.5] [hp_coarsen=0.05] [split_out=0|1]"
                                      " [estimator=jump|residual|dwr] [qoi=disk:<x0>:<y0>:<r>|ring:<r0>:<w>|far|efar:<r0>:<w>]"
-                                     " [dwr_adjoint=local|global] [hp_rule=modal|enrich|enrich-goal] [est_out=0|1]"
+                                     " [dwr_adjoint=local|global] [hp_rule=modal|enrich|enrich-goal] [est_out=0|1] [ai_out=0|1] [vtk=1|0] [ai_cmd=<command>]"
                                      " [max_dofs=0] (no refinement that would exceed this many dofs)"));
       arg[a.substr(0, pos)] = a.substr(pos + 1);
     }

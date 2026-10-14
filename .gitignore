@@ -22,3 +22,9 @@ test-output/
 *~
 solution-*.csv
 *.eps
+
+# training data of learned estimators (runs/ai/gen_data.py)
+*.nodes
+*.edges
+hyperforest/runs/ai/data/
+*.pred

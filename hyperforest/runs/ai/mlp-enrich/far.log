@@ -1,0 +1,78 @@
+2D space x 2D angle on hyperforest<4>: 4 trees (1 spatial x 4 angular), 8 MPI ranks, case solve/source, sigma_s = 0, 1 moments
+cycle   elements        dofs  maxlev  balance  GMRES  lagged  moment-nodes   phi_L2_rel     I_L2_rel  max_nodal_err   time[s]
+    0       1024       16384       2        -      1       0            21    3.358e-01    5.940e-01      0.000e+00   0.03007
+  ray effects (circles around the source):  r=0.15: l2 0.512, TV 1.81 (exact 0.103)  r=0.3: l2 0.354, TV 13.1 (exact 0.00739)  r=0.45: l2 0.232, TV 11 (exact 0.00173)
+      degrees (px,ps: elements):  11: 100%;  near field r < 0.1: 0% of the dofs
+      estimators: jump 4.739e-03, residual 7.006e-03 (/ ||I - I_h|| = 1.27, 1.88)
+      hp (enrich): 0 h-refined, 68 px+1, 0 ps+1, 0 px-1, 655 ps-1; lowering bar 2.65e-11
+    1       1024        9884       2        -      1       0            21    2.199e-01    5.261e-01      0.000e+00    0.8839
+  ray effects (circles around the source):  r=0.15: l2 0.284, TV 1.59 (exact 0.103)  r=0.3: l2 0.166, TV 6.89 (exact 0.00739)  r=0.45: l2 0.179, TV 8.2 (exact 0.00173)
+      degrees (px,ps: elements):  10: 63.96%  11: 29.39%  21: 6.641%;  near field r < 0.1: 0% of the dofs
+      estimators: jump 5.051e-03, residual 6.897e-03 (/ ||I - I_h|| = 1.53, 2.09)
+      hp (enrich): 21 h-refined, 31 px+1, 16 ps+1, 0 px-1, 0 ps-1; lowering bar 7.07e-13
+    2       1339       22339       3        -      1       0            37    1.399e-01    4.787e-01      0.000e+00     1.707
+  ray effects (circles around the source):  r=0.15: l2 0.186, TV 1.62 (exact 0.103)  r=0.3: l2 0.162, TV 6.04 (exact 0.00739)  r=0.45: l2 0.178, TV 8.16 (exact 0.00173)
+      degrees (px,ps: elements):  10: 47.8%  11: 21.28%  20: 1.12%  21: 28.6%  22: 1.195%;  near field r < 0.1: 13.54% of the dofs
+      estimators: jump 4.807e-03, residual 6.432e-03 (/ ||I - I_h|| = 1.57, 2.1)
+      hp (enrich): 11 h-refined, 73 px+1, 5 ps+1, 23 px-1, 207 ps-1; lowering bar 1.64e-11
+    3       1504       23660       3        -      1       0            37    9.149e-02    4.452e-01      0.000e+00     2.552
+  ray effects (circles around the source):  r=0.15: l2 0.0895, TV 2.14 (exact 0.103)  r=0.3: l2 0.099, TV 4.24 (exact 0.00739)  r=0.45: l2 0.144, TV 6.34 (exact 0.00173)
+      degrees (px,ps: elements):  10: 40.23%  11: 17.95%  20: 18.09%  21: 21.34%  22: 2.394%;  near field r < 0.1: 16.27% of the dofs
+      estimators: jump 4.791e-03, residual 6.096e-03 (/ ||I - I_h|| = 1.69, 2.15)
+      hp (enrich): 46 h-refined, 52 px+1, 2 ps+1, 40 px-1, 53 ps-1; lowering bar 4.23e-13
+    4       2194       50435       3        -      1       0            37    7.165e-02    4.153e-01      0.000e+00     3.411
+  ray effects (circles around the source):  r=0.15: l2 0.123, TV 3.06 (exact 0.103)  r=0.3: l2 0.0845, TV 3.65 (exact 0.00739)  r=0.45: l2 0.124, TV 5.52 (exact 0.00173)
+      degrees (px,ps: elements):  10: 28.08%  11: 11.26%  20: 26.71%  21: 21.88%  22: 12.08%;  near field r < 0.1: 22.23% of the dofs
+      estimators: jump 4.482e-03, residual 5.330e-03 (/ ||I - I_h|| = 1.67, 1.98)
+      hp (enrich): 100 h-refined, 30 px+1, 16 ps+1, 132 px-1, 215 ps-1; lowering bar 2.53e-13
+    5       3694       78050       3        -      1       0            37    5.306e-02    3.856e-01      0.000e+00     4.292
+  ray effects (circles around the source):  r=0.15: l2 0.1, TV 2.67 (exact 0.103)  r=0.3: l2 0.0733, TV 3.28 (exact 0.00739)  r=0.45: l2 0.108, TV 4.57 (exact 0.00173)
+      degrees (px,ps: elements):  10: 20.25%  11: 5.874%  20: 34.89%  21: 34.08%  22: 4.9%;  near field r < 0.1: 25.11% of the dofs
+      estimators: jump 4.097e-03, residual 3.947e-03 (/ ||I - I_h|| = 1.62, 1.56)
+      hp (enrich): 158 h-refined, 38 px+1, 50 ps+1, 96 px-1, 239 ps-1; lowering bar 6.24e-14
+    6       6079      189786       4        -      1       0            53    8.513e-02    3.416e-01      0.000e+00     5.221
+  ray effects (circles around the source):  r=0.15: l2 0.0211, TV 1.69 (exact 0.103)  r=0.3: l2 0.0567, TV 2.82 (exact 0.00739)  r=0.45: l2 0.041, TV 2.92 (exact 0.00173)
+      degrees (px,ps: elements):  10: 13.88%  11: 2.945%  20: 29.2%  21: 35.89%  22: 18.08%;  near field r < 0.1: 45.72% of the dofs
+      estimators: jump 4.056e-03, residual 2.939e-03 (/ ||I - I_h|| = 1.83, 1.32)
+      hp (enrich): 322 h-refined, 50 px+1, 33 ps+1, 63 px-1, 779 ps-1; lowering bar 3.11e-14
+    7      10909      374662       4        -      1       0            65    6.149e-02    2.732e-01      0.000e+00     6.283
+  ray effects (circles around the source):  r=0.15: l2 0.0238, TV 1.2 (exact 0.103)  r=0.3: l2 0.109, TV 5.05 (exact 0.00739)  r=0.45: l2 0.0995, TV 6.4 (exact 0.00173)
+      degrees (px,ps: elements):  10: 8.131%  11: 1.366%  20: 33.22%  21: 34.64%  22: 22.64%;  near field r < 0.1: 59.25% of the dofs
+      estimators: jump 3.920e-03, residual 2.738e-03 (/ ||I - I_h|| = 2.21, 1.54)
+      hp (enrich): 602 h-refined, 63 px+1, 62 ps+1, 305 px-1, 997 ps-1; lowering bar 2.66e-14
+    8      19939      571488       4        -      1       0           113    1.828e-02    2.043e-01      0.000e+00     7.514
+  ray effects (circles around the source):  r=0.15: l2 0.0203, TV 1.16 (exact 0.103)  r=0.3: l2 0.0338, TV 2.6 (exact 0.00739)  r=0.45: l2 0.0308, TV 2.75 (exact 0.00173)
+      degrees (px,ps: elements):  10: 5.316%  11: 1.093%  20: 41.32%  21: 39.53%  22: 12.75%;  near field r < 0.1: 56.48% of the dofs
+      estimators: jump 3.137e-03, residual 2.304e-03 (/ ||I - I_h|| = 2.38, 1.75)
+      hp (enrich): 1048 h-refined, 79 px+1, 202 ps+1, 190 px-1, 217 ps-1; lowering bar 2.28e-15
+    9      38539     1484838       5        -      1       0           277    1.082e-02    1.199e-01      0.000e+00      9.25
+  ray effects (circles around the source):  r=0.15: l2 0.0142, TV 0.991 (exact 0.103)  r=0.3: l2 0.0165, TV 1.72 (exact 0.00739)  r=0.45: l2 0.0112, TV 1.66 (exact 0.00173)
+      degrees (px,ps: elements):  10: 5.859%  11: 0.5086%  20: 22.48%  21: 47.65%  22: 23.5%;  near field r < 0.1: 36.7% of the dofs
+      estimators: jump 1.819e-03, residual 1.508e-03 (/ ||I - I_h|| = 2.37, 1.97)
+      hp (enrich): 2356 h-refined, 5 px+1, 208 ps+1, 659 px-1, 3029 ps-1; lowering bar 4.45e-16
+   10      75964     3375242       6        -      1       0           485    8.405e-03    9.414e-02      0.000e+00     12.17
+  ray effects (circles around the source):  r=0.15: l2 0.0117, TV 0.724 (exact 0.103)  r=0.3: l2 0.0136, TV 1.69 (exact 0.00739)  r=0.45: l2 0.0223, TV 3.67 (exact 0.00173)
+      degrees (px,ps: elements):  10: 3.381%  11: 0.6661%  12: 0.3607%  20: 21.73%  21: 39.38%  22: 34.48%;  near field r < 0.1: 30.34% of the dofs
+      estimators: jump 1.438e-03, residual 7.486e-04 (/ ||I - I_h|| = 2.39, 1.24)
+      stop: the next cycle would exceed max_dofs = 5e+06
+
++-------------------------------------------+------------------+------------+------------------+
+| Total wallclock time elapsed              |     14.06s     3 |     14.07s |     14.14s     0 |
+|                                           |                  |                               |
+| Section                       | no. calls |   min time  rank |   avg time |   max time  rank |
++-------------------------------------------+------------------+------------+------------------+
+| assemble                      |        11 |     1.185s     0 |     1.185s |     1.185s     0 |
+| estimate                      |        11 |    0.4952s     0 |    0.4952s |    0.4952s     0 |
+| goal: estimators              |        11 |     9.495s     0 |     9.495s |     9.495s     0 |
+| goal: external estimator      |        11 |      7.86s     0 |      7.86s |      7.86s     0 |
+| output                        |        11 |   0.02234s     0 |   0.02234s |   0.02234s     0 |
+| refine: adapt + balance       |        10 |   0.05607s     0 |   0.05607s |   0.05607s     0 |
+| refine: enrichment prediction |        10 |     1.149s     0 |     1.149s |     1.149s     0 |
+| refine: mark                  |        10 |     1.152s     0 |     1.152s |     1.152s     0 |
+| refine: transfer + partition  |        10 |   0.04894s     0 |   0.04894s |   0.04894s     0 |
+| setup                         |        11 |   0.02856s     0 |   0.02856s |   0.02856s     0 |
+| solve                         |        11 |   0.09227s     0 |   0.09227s |   0.09227s     0 |
+| sweep schedule                |        11 |   0.01089s     0 |   0.01089s |   0.01089s     0 |
++-------------------------------------------+------------------+------------+------------------+
+transport sweeps (11): 0.0407 s avg, 0.0432 s max per rank, of which waiting for upstream ranks 3.37e-05 s avg, 5.9e-05 s max
+safe_run: peak RSS 4103 MB

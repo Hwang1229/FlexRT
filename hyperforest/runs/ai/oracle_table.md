@@ -11,6 +11,14 @@
 | jump, hp enrich | 0.64M | 7.07e-02 | 9.80e-03 | 8.44e-03 | 1.25 |
 | jump, hp enrich | 1.31M | 5.42e-02 | 1.14e-02 | 8.85e-03 | 1.62 |
 | jump, hp enrich | 2.63M | 4.13e-02 | 1.38e-02 | 1.57e-02 | 2.51 |
+| residual, h | 0.52M | 5.57e-02 | 6.76e-02 | 8.84e-02 | 7.31 |
+| residual, h | 1.04M | 4.90e-02 | 2.76e-02 | 5.54e-02 | 7.86 |
+| residual, h | 2.15M | 2.98e-02 | 1.71e-02 | 1.10e-02 | 1.78 |
+| residual, h | 4.33M | 2.14e-02 | 1.67e-02 | 2.09e-02 | 4.31 |
+| residual, hp enrich | 0.44M | 7.19e-02 | 4.66e-02 | 5.54e-02 | 5.57 |
+| residual, hp enrich | 0.70M | 8.59e-03 | 1.66e-02 | 1.91e-02 | 1.70 |
+| residual, hp enrich | 1.74M | 1.11e-02 | 2.31e-02 | 3.16e-02 | 5.18 |
+| residual, hp enrich | 3.72M | 9.79e-03 | 1.17e-02 | 2.16e-02 | 3.57 |
 | oracle far, h | 0.52M | 8.50e-02 | 3.63e-02 | 3.42e-02 | 2.92 |
 | oracle far, h | 1.06M | 6.86e-02 | 3.27e-02 | 7.16e-02 | 11.23 |
 | oracle far, h | 2.19M | 4.04e-02 | 1.75e-02 | 1.13e-02 | 1.73 |
@@ -30,6 +38,15 @@
 | oracle all, hp enrich-goal | 0.71M | 1.83e-02 | 3.94e-02 | 4.70e-02 | 3.94 |
 | oracle all, hp enrich-goal | 1.51M | 8.54e-03 | 1.61e-02 | 1.36e-02 | 1.94 |
 | oracle all, hp enrich-goal | 3.46M | 7.26e-03 | 1.23e-02 | 2.30e-02 | 3.94 |
+| efar all, hp enrich | 0.53M | 1.46e-02 | 2.83e-02 | 4.90e-02 | 3.74 |
+| efar all, hp enrich | 1.25M | 1.25e-02 | 1.73e-02 | 1.65e-02 | 1.36 |
+| efar all, hp enrich | 2.65M | 8.15e-03 | 1.74e-02 | 2.38e-02 | 3.79 |
+| GNN (gnn12.pt), hp enrich | 0.61M | 4.23e-02 | 4.85e-02 | 6.07e-02 | 4.75 |
+| GNN (gnn12.pt), hp enrich | 1.17M | 1.20e-02 | 1.31e-02 | 1.22e-02 | 1.08 |
+| GNN (gnn12.pt), hp enrich | 2.60M | 8.20e-03 | 1.30e-02 | 8.59e-03 | 1.09 |
+| MLP (mlp.pt), hp enrich | 0.57M | 1.83e-02 | 2.92e-02 | 3.08e-02 | 2.75 |
+| MLP (mlp.pt), hp enrich | 1.48M | 1.08e-02 | 1.27e-02 | 1.12e-02 | 1.66 |
+| MLP (mlp.pt), hp enrich | 3.38M | 8.41e-03 | 1.34e-02 | 2.23e-02 | 3.67 |
 | efar far, h | 0.53M | 7.39e-02 | 4.30e-02 | 6.07e-02 | 5.50 |
 | efar far, h | 1.08M | 5.51e-02 | 3.43e-02 | 6.21e-02 | 9.13 |
 | efar far, h | 2.22M | 4.24e-02 | 2.30e-02 | 2.30e-02 | 3.26 |

@@ -546,6 +546,50 @@ namespace SpaceAngle
     // z-invariant square prism. The box edges are dyadic, so the cells of
     // level >= 4 of the unit square are aligned with them.
     double source_lo = 0.4375, source_hi = 0.5625, source_Q = 1.0;
+    // Instead: several non-overlapping boxes [lo_b, hi_b] with emission
+    // densities Q_b (source_Q = 1 then); the exact solution is their sum
+    struct SourceBox
+    {
+      double lo[dim], hi[dim], Q;
+    };
+    std::vector<SourceBox> source_boxes;
+    template <typename F>
+    void for_each_source_box(const F &f) const
+    {
+      if (!source_boxes.empty())
+      {
+        for (const auto &b : source_boxes)
+          f(b);
+        return;
+      }
+      SourceBox b;
+      for (unsigned int d = 0; d < dim; ++d)
+      {
+        b.lo[d] = source_lo;
+        b.hi[d] = source_hi;
+      }
+      b.Q = source_Q;
+      f(b);
+    }
+    // the centre of the (first) box: ray-effect circles, near field
+    double source_centre(const unsigned int d) const
+    {
+      return source_boxes.empty() ? 0.5 * (source_lo + source_hi) :
+                                    0.5 * (source_boxes[0].lo[d] + source_boxes[0].hi[d]);
+    }
+    // emission density at x
+    double source_density(const Point<dim> &x) const
+    {
+      double q = 0;
+      for_each_source_box([&](const SourceBox &b) {
+        bool in = true;
+        for (unsigned int d = 0; d < dim; ++d)
+          in = in && x[d] >= b.lo[d] && x[d] <= b.hi[d];
+        if (in)
+          q += b.Q;
+      });
+      return q;
+    }
 
     static double bump(const double d, const double w)
     {
@@ -631,7 +675,7 @@ namespace SpaceAngle
     double volume_source(const Point<dim> &x, const double phi, const double mu) const
     {
       if (test_case == Case::source)
-        return in_source(x) ? source_Q / (4.0 * numbers::PI) : 0.0;
+        return source_density(x) / (4.0 * numbers::PI);
       if (test_case != Case::linear)
         return q_source;
       const Tensor<1, dim> s = direction(phi, mu);
@@ -732,10 +776,7 @@ namespace SpaceAngle
     // ---- Case::source ------------------------------------------------
     bool in_source(const Point<dim> &x) const
     {
-      for (unsigned int d = 0; d < dim; ++d)
-        if (x[d] < source_lo || x[d] > source_hi)
-          return false;
-      return true;
+      return source_density(x) != 0.0;
     }
 
     // \int_0^t e^{-beta s} ds
@@ -750,17 +791,18 @@ namespace SpaceAngle
     double source_intensity(const Point<dim> &x, const double phi, const double mu) const
     {
       const Tensor<1, dim> s = direction(phi, mu);
-      double               p[dim], e[dim], lo[dim], hi[dim], t0, t1;
+      double               p[dim], e[dim], sum = 0;
       for (unsigned int d = 0; d < dim; ++d)
       {
-        p[d]  = x[d];
-        e[d]  = -s[d];
-        lo[d] = source_lo;
-        hi[d] = source_hi;
+        p[d] = x[d];
+        e[d] = -s[d];
       }
-      if (!SourceExact::ray_box<dim>(p, e, lo, hi, t0, t1))
-        return 0.0;
-      return source_Q / (4.0 * numbers::PI) * (attenuated_length(t1) - attenuated_length(t0));
+      for_each_source_box([&](const SourceBox &b) {
+        double t0, t1;
+        if (SourceExact::ray_box<dim>(p, e, b.lo, b.hi, t0, t1))
+          sum += b.Q * (attenuated_length(t1) - attenuated_length(t0));
+      });
+      return sum / (4.0 * numbers::PI);
     }
 
     // Uncollided scalar flux phi(x) = \int Q k(|x - y|) dy over the box,
@@ -781,42 +823,49 @@ namespace SpaceAngle
     //     K' = g / r^2: K(r) = -g(r) / r - E_1(beta r) (beta > 0), ln r (beta = 0).
     double source_scalar_flux(const Point<dim> &x) const
     {
-      const double size = source_hi - source_lo;
-      if (dim == 2)
-      {
-        const SourceExact::Bickley &K = SourceExact::bickley();
-        const auto G = [&](const double r) { return beta > 0.0 ? K.F(beta * r) / beta : 0.5 * numbers::PI * r; };
-        const double p[2] = {x[0], x[1]}, lo[2] = {source_lo, source_lo}, hi[2] = {source_hi, source_hi};
-        const double tol  = 1e-11 * G(size);
-        return source_Q / (2.0 * numbers::PI) *
-               SourceExact::rectangle_angular_integral(
-                 p, lo, hi, [&](const double r0, const double r1) { return G(r1) - G(r0); }, tol);
-      }
-      else
-      {
-        const auto Kf = [&](const double r) {
-          return beta > 0.0 ? -attenuated_length(r) / r - SourceExact::expint_E1(beta * r) : std::log(r);
-        };
-        const double lo[2] = {source_lo, source_lo}, hi[2] = {source_hi, source_hi};
-        const double tol   = 1e-12 * size;
-        double       sum   = 0.0;
-        for (unsigned int k = 0; k < 3; ++k)
-          for (unsigned int side = 0; side < 2; ++side)
-          {
-            const double plane = side ? source_hi : source_lo, d = std::abs(x[k] - plane);
-            if (d == 0.0)
-              continue;
-            const double sigma = (side ? x[k] < plane : x[k] > plane) ? 1.0 : -1.0;
-            const double p[2]  = {x[(k + 1) % 3], x[(k + 2) % 3]};
-            sum += sigma * SourceExact::rectangle_angular_integral(
-                             p, lo, hi,
-                             [&](const double r0, const double r1) {
-                               return d * (Kf(std::sqrt(d * d + r1 * r1)) - Kf(std::sqrt(d * d + r0 * r0)));
-                             },
-                             tol);
-          }
-        return source_Q / (4.0 * numbers::PI) * sum;
-      }
+      double total = 0;
+      for_each_source_box([&](const SourceBox &b) {
+        double size = 0;
+        for (unsigned int d = 0; d < dim; ++d)
+          size = std::max(size, b.hi[d] - b.lo[d]);
+        if (dim == 2)
+        {
+          const SourceExact::Bickley &K = SourceExact::bickley();
+          const auto G = [&](const double r) { return beta > 0.0 ? K.F(beta * r) / beta : 0.5 * numbers::PI * r; };
+          const double p[2] = {x[0], x[1]};
+          const double tol  = 1e-11 * G(size);
+          total += b.Q / (2.0 * numbers::PI) *
+                   SourceExact::rectangle_angular_integral(
+                     p, b.lo, b.hi, [&](const double r0, const double r1) { return G(r1) - G(r0); }, tol);
+        }
+        else
+        {
+          const auto Kf = [&](const double r) {
+            return beta > 0.0 ? -attenuated_length(r) / r - SourceExact::expint_E1(beta * r) : std::log(r);
+          };
+          const double tol = 1e-12 * size;
+          double       sum = 0.0;
+          for (unsigned int k = 0; k < 3; ++k)
+            for (unsigned int side = 0; side < 2; ++side)
+            {
+              const double plane = side ? b.hi[k] : b.lo[k], d = std::abs(x[k] - plane);
+              if (d == 0.0)
+                continue;
+              const double sigma = (side ? x[k] < plane : x[k] > plane) ? 1.0 : -1.0;
+              const double p[2]  = {x[(k + 1) % 3], x[(k + 2) % 3]};
+              const double lo[2] = {b.lo[(k + 1) % 3], b.lo[(k + 2) % 3]};
+              const double hi[2] = {b.hi[(k + 1) % 3], b.hi[(k + 2) % 3]};
+              sum += sigma * SourceExact::rectangle_angular_integral(
+                               p, lo, hi,
+                               [&](const double r0, const double r1) {
+                                 return d * (Kf(std::sqrt(d * d + r1 * r1)) - Kf(std::sqrt(d * d + r0 * r0)));
+                               },
+                               tol);
+            }
+          total += b.Q / (4.0 * numbers::PI) * sum;
+        }
+      });
+      return total;
     }
 
     // The part of an axis-parallel cell [lo, hi] inside the source box:
@@ -828,28 +877,31 @@ namespace SpaceAngle
     {
       xi.clear();
       w.clear();
-      double a[dim], b[dim], measure = 1.0;
-      for (unsigned int d = 0; d < dim; ++d)
-      {
-        a[d] = (std::max(lo[d], source_lo) - lo[d]) / (hi[d] - lo[d]);
-        b[d] = (std::min(hi[d], source_hi) - lo[d]) / (hi[d] - lo[d]);
-        if (b[d] <= a[d])
-          return;
-        measure *= hi[d] - lo[d];
-      }
-      const double g[2] = {0.5 - 0.5 / std::sqrt(3.0), 0.5 + 0.5 / std::sqrt(3.0)};
-      for (unsigned int q = 0; q < (1u << dim); ++q)
-      {
-        Point<dim> p;
-        double     wq = measure;
+      // several boxes: the weights include Q_b / source_Q
+      for_each_source_box([&](const SourceBox &box) {
+        double a[dim], b[dim], measure = box.Q / source_Q;
         for (unsigned int d = 0; d < dim; ++d)
         {
-          p[d] = a[d] + (b[d] - a[d]) * g[(q >> d) & 1u];
-          wq *= 0.5 * (b[d] - a[d]);
+          a[d] = (std::max(lo[d], box.lo[d]) - lo[d]) / (hi[d] - lo[d]);
+          b[d] = (std::min(hi[d], box.hi[d]) - lo[d]) / (hi[d] - lo[d]);
+          if (b[d] <= a[d])
+            return;
+          measure *= hi[d] - lo[d];
         }
-        xi.push_back(p);
-        w.push_back(wq);
-      }
+        const double g[2] = {0.5 - 0.5 / std::sqrt(3.0), 0.5 + 0.5 / std::sqrt(3.0)};
+        for (unsigned int q = 0; q < (1u << dim); ++q)
+        {
+          Point<dim> p;
+          double     wq = measure;
+          for (unsigned int d = 0; d < dim; ++d)
+          {
+            p[d] = a[d] + (b[d] - a[d]) * g[(q >> d) & 1u];
+            wq *= 0.5 * (b[d] - a[d]);
+          }
+          xi.push_back(p);
+          w.push_back(wq);
+        }
+      });
     }
   };
 
@@ -888,7 +940,6 @@ namespace SpaceAngle
                                                   const unsigned int         n_points = 720)
   {
     std::vector<RayEffectCircle> result;
-    const double                 c = 0.5 * (data.source_lo + data.source_hi);
     for (const double r : radii)
     {
       std::vector<double> fh(n_points), fe(n_points);
@@ -898,7 +949,7 @@ namespace SpaceAngle
         const double a = 2.0 * numbers::PI * k / n_points;
         Point<dim>   x;
         for (unsigned int d = 0; d < dim; ++d)
-          x[d] = c;
+          x[d] = data.source_centre(d);
         x[0] += r * std::cos(a);
         x[1] += r * std::sin(a);
         in[k] = x[0] > 0.0 && x[0] < 1.0 && x[1] > 0.0 && x[1] < 1.0;
@@ -1025,13 +1076,12 @@ namespace SpaceAngle
 
     std::ofstream grid(dir + "/flux_grid-" + tag + "-cycle" + std::to_string(cycle) + ".csv");
     grid << "x,y,phi_h\n" << std::setprecision(8);
-    const double c = 0.5 * (data.source_lo + data.source_hi);
     for (unsigned int j = 0; j < n_grid; ++j)
       for (unsigned int i = 0; i < n_grid; ++i)
       {
         Point<dim> x;
         for (unsigned int d = 0; d < dim; ++d)
-          x[d] = c;
+          x[d] = data.source_centre(d);
         x[0] = (i + 0.5) / n_grid;
         x[1] = (j + 0.5) / n_grid;
         grid << x[0] << ',' << x[1] << ',' << phi_h(x) << '\n';

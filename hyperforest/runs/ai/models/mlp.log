@@ -1,0 +1,7 @@
+60 problems: 322 training graphs (3451003 nodes), 83 test graphs; device mps
+epoch   5  train mse 0.0270  test: gnn rho 0.90 cap 0.81  jump rho 0.59 cap 0.52  residual rho 0.92 cap 0.79  (13 s)
+epoch  10  train mse 0.0160  test: gnn rho 0.89 cap 0.82  jump rho 0.59 cap 0.52  residual rho 0.92 cap 0.79  (19 s)
+epoch  15  train mse 0.0159  test: gnn rho 0.91 cap 0.83  jump rho 0.59 cap 0.52  residual rho 0.92 cap 0.79  (29 s)
+epoch  20  train mse 0.0144  test: gnn rho 0.90 cap 0.84  jump rho 0.59 cap 0.52  residual rho 0.92 cap 0.79  (39 s)
+epoch  25  train mse 0.0137  test: gnn rho 0.90 cap 0.84  jump rho 0.59 cap 0.52  residual rho 0.92 cap 0.79  (45 s)
+epoch  30  train mse 0.0134  test: gnn rho 0.90 cap 0.84  jump rho 0.59 cap 0.52  residual rho 0.92 cap 0.79  (51 s)
