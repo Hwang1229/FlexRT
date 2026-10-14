@@ -1,0 +1,84 @@
+2D space x 2D angle on hyperforest<4>: 4 trees (1 spatial x 4 angular), 8 MPI ranks, case solve/source, sigma_s = 0, 1 moments
+cycle   elements        dofs  maxlev  balance  GMRES  lagged  moment-nodes   phi_L2_rel     I_L2_rel  max_nodal_err   time[s]
+quantity of interest disk:0.93:0.633:0.04: mean scalar flux with a smooth weight, W = 0.0014946825, exact J = 0.003854509038
+    0       1024       16384       2        -      1       0            21    3.358e-01    5.940e-01      0.000e+00  0.003388
+  ray effects (circles around the source):  r=0.15: l2 0.512, TV 1.81 (exact 0.103)  r=0.3: l2 0.354, TV 13.1 (exact 0.00739)  r=0.45: l2 0.232, TV 11 (exact 0.00173)
+      degrees (px,ps: elements):  11: 100%;  near field r < 0.1: 0% of the dofs
+      estimators: jump 4.739e-03, residual 7.006e-03 (/ ||I - I_h|| = 1.27, 1.88); J_h = 3.9132e-03, J - J_h = -5.8682e-05, DWR r(u_h)(z~) -7.8637e-06 (effectivity 0.134; without the defect 0.0801), sum |eta_K| 2.347e-03, orthogonality defect r(u_h)(z_h) -3.16e-06, duality 0.00e+00, adjoint its 1
+      hp (enrich): 0 h-refined, 64 px+1, 0 ps+1, 0 px-1, 664 ps-1; lowering bar 2.93e-11
+    1       1024        9696       2        -      1       0            21    2.612e-01    5.151e-01      0.000e+00    0.1564
+  ray effects (circles around the source):  r=0.15: l2 0.362, TV 1.69 (exact 0.103)  r=0.3: l2 0.175, TV 7.46 (exact 0.00739)  r=0.45: l2 0.183, TV 8.76 (exact 0.00173)
+      degrees (px,ps: elements):  10: 64.84%  11: 28.91%  21: 6.25%;  near field r < 0.1: 0% of the dofs
+      estimators: jump 5.010e-03, residual 6.876e-03 (/ ||I - I_h|| = 1.55, 2.13); J_h = 3.8641e-03, J - J_h = -9.6372e-06, DWR r(u_h)(z~) -6.1404e-05 (effectivity 6.37; without the defect 6.06), sum |eta_K| 2.244e-03, orthogonality defect r(u_h)(z_h) -2.99e-06, duality 2.24e-16, adjoint its 2
+      hp (enrich): 24 h-refined, 24 px+1, 16 ps+1, 0 px-1, 8 ps-1; lowering bar 6.57e-13
+    2       1384       23640       3        -      1       0            37    1.999e-01    4.813e-01      0.000e+00    0.3096
+  ray effects (circles around the source):  r=0.15: l2 0.298, TV 1.14 (exact 0.103)  r=0.3: l2 0.213, TV 7.81 (exact 0.00739)  r=0.45: l2 0.144, TV 6.18 (exact 0.00173)
+      degrees (px,ps: elements):  10: 47.98%  11: 19.65%  20: 0.578%  21: 30.64%  22: 1.156%;  near field r < 0.1: 14.62% of the dofs
+      estimators: jump 4.612e-03, residual 6.472e-03 (/ ||I - I_h|| = 1.47, 2.06); J_h = 3.8597e-03, J - J_h = -5.2405e-06, DWR r(u_h)(z~) 1.2368e-05 (effectivity -2.36; without the defect -2.71), sum |eta_K| 1.999e-03, orthogonality defect r(u_h)(z_h) -1.82e-06, duality 2.25e-16, adjoint its 2
+      hp (enrich): 24 h-refined, 48 px+1, 16 ps+1, 8 px-1, 112 ps-1; lowering bar 1.09e-12
+    3       1744       46016       3        -      1       0            37    1.586e-01    4.435e-01      0.000e+00    0.5128
+  ray effects (circles around the source):  r=0.15: l2 0.226, TV 1.55 (exact 0.103)  r=0.3: l2 0.134, TV 5.78 (exact 0.00739)  r=0.45: l2 0.0916, TV 4.25 (exact 0.00173)
+      degrees (px,ps: elements):  10: 38.53%  11: 12.84%  20: 6.422%  21: 26.61%  22: 15.6%;  near field r < 0.1: 21.28% of the dofs
+      estimators: jump 4.092e-03, residual 6.009e-03 (/ ||I - I_h|| = 1.42, 2.09); J_h = 3.7867e-03, J - J_h = 6.7819e-05, DWR r(u_h)(z~) 3.8595e-06 (effectivity 0.0569; without the defect 0.0843), sum |eta_K| 1.884e-03, orthogonality defect r(u_h)(z_h) -1.86e-06, duality 0.00e+00, adjoint its 6
+      hp (enrich): 40 h-refined, 64 px+1, 8 ps+1, 32 px-1, 216 ps-1; lowering bar 4.31e-13
+    4       2344       70056       3        -      1       0            69    1.512e-01    4.050e-01      0.000e+00    0.7989
+  ray effects (circles around the source):  r=0.15: l2 0.189, TV 1.78 (exact 0.103)  r=0.3: l2 0.0772, TV 3.61 (exact 0.00739)  r=0.45: l2 0.0276, TV 1.6 (exact 0.00173)
+      degrees (px,ps: elements):  10: 29.69%  11: 7.167%  20: 3.754%  21: 46.42%  22: 12.97%;  near field r < 0.1: 16.86% of the dofs
+      estimators: jump 3.721e-03, residual 5.512e-03 (/ ||I - I_h|| = 1.41, 2.09); J_h = 3.8617e-03, J - J_h = -7.2233e-06, DWR r(u_h)(z~) -4.2512e-05 (effectivity 5.89; without the defect 5.77), sum |eta_K| 1.628e-03, orthogonality defect r(u_h)(z_h) -8.03e-07, duality 0.00e+00, adjoint its 4
+      hp (enrich): 24 h-refined, 80 px+1, 48 ps+1, 0 px-1, 472 ps-1; lowering bar 7.04e-13
+    5       2704       75856       3        -      1       0            69    1.426e-01    3.582e-01      0.000e+00     1.155
+  ray effects (circles around the source):  r=0.15: l2 0.148, TV 2.04 (exact 0.103)  r=0.3: l2 0.0611, TV 1.81 (exact 0.00739)  r=0.45: l2 0.0729, TV 4.57 (exact 0.00173)
+      degrees (px,ps: elements):  10: 25.44%  11: 3.55%  20: 13.91%  21: 46.75%  22: 10.36%;  near field r < 0.1: 18.6% of the dofs
+      estimators: jump 3.318e-03, residual 4.991e-03 (/ ||I - I_h|| = 1.42, 2.14); J_h = 3.7951e-03, J - J_h = 5.9431e-05, DWR r(u_h)(z~) -1.3509e-04 (effectivity -2.27; without the defect -2.26), sum |eta_K| 1.162e-03, orthogonality defect r(u_h)(z_h) -1.02e-06, duality 1.14e-16, adjoint its 2
+      hp (enrich): 64 h-refined, 56 px+1, 56 ps+1, 32 px-1, 200 ps-1; lowering bar 1.74e-13
+    6       3664      125488       3        -      1       0            85    1.036e-01    3.209e-01      0.000e+00     1.582
+  ray effects (circles around the source):  r=0.15: l2 0.0964, TV 2.57 (exact 0.103)  r=0.3: l2 0.0347, TV 2.18 (exact 0.00739)  r=0.45: l2 0.059, TV 3.85 (exact 0.00173)
+      degrees (px,ps: elements):  10: 19%  11: 1.747%  20: 17.25%  21: 41.27%  22: 20.74%;  near field r < 0.1: 16.29% of the dofs
+      estimators: jump 2.912e-03, residual 4.373e-03 (/ ||I - I_h|| = 1.38, 2.07); J_h = 3.7529e-03, J - J_h = 1.0162e-04, DWR r(u_h)(z~) -4.9010e-05 (effectivity -0.482; without the defect -0.468), sum |eta_K| 1.020e-03, orthogonality defect r(u_h)(z_h) -1.49e-06, duality 1.16e-16, adjoint its 2
+      hp (enrich): 104 h-refined, 96 px+1, 40 ps+1, 104 px-1, 384 ps-1; lowering bar 1.2e-13
+    7       5224      204888       3        -      1       0            85    4.766e-02    2.804e-01      0.000e+00     2.211
+  ray effects (circles around the source):  r=0.15: l2 0.0915, TV 3.27 (exact 0.103)  r=0.3: l2 0.0179, TV 1.58 (exact 0.00739)  r=0.45: l2 0.0259, TV 2.43 (exact 0.00173)
+      degrees (px,ps: elements):  10: 14.24%  11: 0.4594%  20: 17.3%  21: 40.12%  22: 27.87%;  near field r < 0.1: 12.86% of the dofs
+      estimators: jump 2.376e-03, residual 3.409e-03 (/ ||I - I_h|| = 1.3, 1.86); J_h = 3.8540e-03, J - J_h = 4.8392e-07, DWR r(u_h)(z~) 5.4032e-05 (effectivity 112; without the defect 115), sum |eta_K| 7.504e-04, orthogonality defect r(u_h)(z_h) -1.83e-06, duality 4.50e-16, adjoint its 2
+      hp (enrich): 177 h-refined, 64 px+1, 104 ps+1, 176 px-1, 952 ps-1; lowering bar 6.82e-14
+    8       8119      303364       4        -      1       0           149    8.739e-02    2.352e-01      0.000e+00     3.144
+  ray effects (circles around the source):  r=0.15: l2 0.0265, TV 1.46 (exact 0.103)  r=0.3: l2 0.0121, TV 0.65 (exact 0.00739)  r=0.45: l2 0.0196, TV 1.82 (exact 0.00173)
+      degrees (px,ps: elements):  10: 10.54%  11: 0.2956%  20: 24.93%  21: 38.61%  22: 25.62%;  near field r < 0.1: 23.06% of the dofs
+      estimators: jump 1.838e-03, residual 2.149e-03 (/ ||I - I_h|| = 1.19, 1.4); J_h = 3.8576e-03, J - J_h = -3.0418e-06, DWR r(u_h)(z~) -1.2715e-05 (effectivity 4.18; without the defect 3.57), sum |eta_K| 5.838e-04, orthogonality defect r(u_h)(z_h) -1.85e-06, duality 1.12e-16, adjoint its 2
+      hp (enrich): 354 h-refined, 0 px+1, 184 ps+1, 1014 px-1, 624 ps-1; lowering bar 2.44e-15
+    9      14149      637028       5        -      1       0           357    7.071e-02    2.001e-01      0.000e+00     4.635
+  ray effects (circles around the source):  r=0.15: l2 0.02, TV 1.16 (exact 0.103)  r=0.3: l2 0.00748, TV 0.413 (exact 0.00739)  r=0.45: l2 0.00844, TV 1.26 (exact 0.00173)
+      degrees (px,ps: elements):  10: 14.53%  11: 1.173%  12: 0.2262%  20: 10.4%  21: 36.52%  22: 37.15%;  near field r < 0.1: 25.5% of the dofs
+      estimators: jump 1.712e-03, residual 1.827e-03 (/ ||I - I_h|| = 1.33, 1.42); J_h = 3.8459e-03, J - J_h = 8.6428e-06, DWR r(u_h)(z~) -1.6758e-05 (effectivity -1.94; without the defect -1.8), sum |eta_K| 5.544e-04, orthogonality defect r(u_h)(z_h) -1.19e-06, duality 0.00e+00, adjoint its 2
+      hp (enrich): 751 h-refined, 16 px+1, 174 ps+1, 520 px-1, 1614 ps-1; lowering bar 1.17e-15
+   10      26194     1314478       6        -      1       0           517    5.423e-02    1.674e-01      0.000e+00      7.63
+  ray effects (circles around the source):  r=0.15: l2 0.0139, TV 0.822 (exact 0.103)  r=0.3: l2 0.00889, TV 1.4 (exact 0.00739)  r=0.45: l2 0.00885, TV 1.62 (exact 0.00173)
+      degrees (px,ps: elements):  10: 11.74%  11: 0.481%  12: 0.3665%  20: 4.856%  21: 39.56%  22: 42.99%;  near field r < 0.1: 27.6% of the dofs
+      estimators: jump 1.567e-03, residual 1.634e-03 (/ ||I - I_h|| = 1.46, 1.52); J_h = 3.8434e-03, J - J_h = 1.1117e-05, DWR r(u_h)(z~) -1.1735e-06 (effectivity -0.106; without the defect -0.085), sum |eta_K| 4.736e-04, orthogonality defect r(u_h)(z_h) -2.29e-07, duality 1.13e-16, adjoint its 2
+      hp (enrich): 1420 h-refined, 16 px+1, 309 ps+1, 409 px-1, 2980 ps-1; lowering bar 3.02e-16
+   11      48874     2632158       6        -      1       0           693    4.131e-02    1.350e-01      0.000e+00     13.66
+  ray effects (circles around the source):  r=0.15: l2 0.0156, TV 1.07 (exact 0.103)  r=0.3: l2 0.0105, TV 1.63 (exact 0.00739)  r=0.45: l2 0.0157, TV 2.51 (exact 0.00173)
+      degrees (px,ps: elements):  10: 7.726%  11: 0.3888%  12: 0.5422%  20: 4.618%  21: 38.61%  22: 48.12%;  near field r < 0.1: 24.37% of the dofs
+      estimators: jump 1.331e-03, residual 1.308e-03 (/ ||I - I_h|| = 1.54, 1.51); J_h = 3.8456e-03, J - J_h = 8.9555e-06, DWR r(u_h)(z~) 2.6707e-05 (effectivity 2.98; without the defect 3), sum |eta_K| 3.133e-04, orthogonality defect r(u_h)(z_h) -1.87e-07, duality 3.38e-16, adjoint its 6
+      stop: the next cycle would exceed max_dofs = 5e+06
+
++-------------------------------------------+------------------+------------+------------------+
+| Total wallclock time elapsed              |     23.18s     1 |     23.19s |     23.27s     0 |
+|                                           |                  |                               |
+| Section                       | no. calls |   min time  rank |   avg time |   max time  rank |
++-------------------------------------------+------------------+------------+------------------+
+| assemble                      |        12 |     1.294s     0 |     1.294s |     1.294s     0 |
+| estimate                      |        12 |    0.3946s     0 |    0.3946s |    0.3946s     0 |
+| goal: adjoint                 |        12 |    0.5281s     0 |    0.5281s |    0.5281s     0 |
+| goal: estimators              |        12 |     17.73s     0 |     17.73s |     17.73s     0 |
+| output                        |        12 |   0.02072s     0 |   0.02072s |   0.02072s     0 |
+| refine: adapt + balance       |        11 |   0.04094s     0 |   0.04094s |   0.04094s     0 |
+| refine: enrichment prediction |        11 |     1.153s     0 |     1.153s |     1.153s     0 |
+| refine: mark                  |        11 |     1.156s     0 |     1.156s |     1.156s     0 |
+| refine: transfer + partition  |        11 |   0.05632s     0 |   0.05632s |   0.05632s     0 |
+| setup                         |        12 |   0.03821s     0 |   0.03821s |   0.03821s     0 |
+| solve                         |        12 |   0.09344s     0 |   0.09344s |   0.09344s     0 |
+| sweep schedule                |        12 |  0.008427s     0 |  0.008427s |  0.008427s     0 |
++-------------------------------------------+------------------+------------+------------------+
+transport sweeps (12): 0.0426 s avg, 0.0442 s max per rank, of which waiting for upstream ranks 0.000107 s avg, 0.000534 s max
+safe_run: peak RSS 3446 MB

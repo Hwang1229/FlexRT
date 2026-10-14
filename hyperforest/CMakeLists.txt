@@ -138,3 +138,29 @@ foreach(spec "source;3" "searchlight;4")
            hp=1 cycles=5 level=2 output=${CMAKE_BINARY_DIR}/test-output)
   set_tests_properties(hp_adaptive_${kase}_np${np} PROPERTIES FAIL_REGULAR_EXPRESSION "Exception")
 endforeach()
+# a posteriori estimators (estimator=residual|dwr, qoi=, dwr_adjoint=,
+# hp_rule=enrich|enrich-goal): with the exact solution in every local space
+# (mode=linear, ps >= 1) the residual and the DWR contributions vanish, the
+# element problems of the enrichment prediction (px + 1, ps + 1, children)
+# reproduce u_h and, with uniform degrees, the element adjoint problem
+# reproduces z_h; the discrete duality j.u_h = z_h.b holds (an exception
+# otherwise). Also with cycles in the flow graph (distorted mesh), random
+# degrees, both QoI weights and the local / global enriched adjoint. The
+# adaptive loops with DWR marking and the enrichment hp decisions run through.
+foreach(spec "distorted;3;mesh=distorted:0.25 qoi=disk:0.5:0.5:0.2 dwr_adjoint=global cycles=2"
+             "random;4;degrees=random ps_min=1 qoi=ring:0.3:0.1 dwr_adjoint=global cycles=3"
+             "p22;2;px=2 ps=2 qoi=disk:0.5:0.5:0.2 cycles=2")
+  list(GET spec 0 name)
+  list(GET spec 1 np)
+  list(GET spec 2 opts)
+  separate_arguments(opts)
+  add_test(NAME estimators_linear_${name}_np${np} COMMAND mpirun -np ${np} $<TARGET_FILE:rte_phase_space> mode=linear
+           estimator=dwr hp_rule=enrich ${opts} level=1 tol=1e-14 output=${CMAKE_BINARY_DIR}/test-output)
+  set_tests_properties(estimators_linear_${name}_np${np} PROPERTIES FAIL_REGULAR_EXPRESSION "Exception")
+endforeach()
+add_test(NAME estimators_source_dwr_np3 COMMAND mpirun -np 3 $<TARGET_FILE:rte_phase_space> case=source estimator=dwr
+         qoi=disk:0.93:0.633:0.04 dwr_adjoint=global hp=1 hp_rule=enrich-goal cycles=4 level=2
+         output=${CMAKE_BINARY_DIR}/test-output)
+add_test(NAME estimators_searchlight_residual_np4 COMMAND mpirun -np 4 $<TARGET_FILE:rte_phase_space> estimator=residual
+         hp=1 hp_rule=enrich est_out=1 cycles=4 level=2 output=${CMAKE_BINARY_DIR}/test-output)
+set_tests_properties(estimators_source_dwr_np3 estimators_searchlight_residual_np4 PROPERTIES FAIL_REGULAR_EXPRESSION "Exception")

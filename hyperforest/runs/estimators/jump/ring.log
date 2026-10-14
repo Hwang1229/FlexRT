@@ -1,0 +1,51 @@
+2D space x 2D angle on hyperforest<4>: 4 trees (1 spatial x 4 angular), 8 MPI ranks, case solve/source, sigma_s = 0, 1 moments
+cycle   elements        dofs  maxlev  balance  GMRES  lagged  moment-nodes   phi_L2_rel     I_L2_rel  max_nodal_err   time[s]
+quantity of interest ring:0.45:0.04: mean scalar flux with a smooth weight, W = 0.11309734, exact J = 0.003853241934
+    0       1024       16384       2        -      1       0            21    3.358e-01    5.940e-01      0.000e+00  0.005589
+  ray effects (circles around the source):  r=0.15: l2 0.512, TV 1.81 (exact 0.103)  r=0.3: l2 0.354, TV 13.1 (exact 0.00739)  r=0.45: l2 0.232, TV 11 (exact 0.00173)
+      estimators: jump 4.739e-03, residual 7.006e-03 (/ ||I - I_h|| = 1.27, 1.88); J_h = 3.9406e-03, J - J_h = -8.7344e-05, DWR r(u_h)(z~) -8.3568e-05 (effectivity 0.957; without the defect 0.921), sum |eta_K| 5.164e-04, orthogonality defect r(u_h)(z_h) -3.16e-06, duality 0.00e+00, adjoint its 1
+    1       1984       31744       3        -      1       0            69    2.185e-01    5.324e-01      0.000e+00    0.1814
+  ray effects (circles around the source):  r=0.15: l2 0.336, TV 2.55 (exact 0.103)  r=0.3: l2 0.225, TV 9.13 (exact 0.00739)  r=0.45: l2 0.202, TV 9.73 (exact 0.00173)
+      estimators: jump 4.634e-03, residual 6.356e-03 (/ ||I - I_h|| = 1.34, 1.84); J_h = 3.9628e-03, J - J_h = -1.0957e-04, DWR r(u_h)(z~) -1.2439e-04 (effectivity 1.14; without the defect 1.12), sum |eta_K| 4.723e-04, orthogonality defect r(u_h)(z_h) -2.04e-06, duality 2.19e-16, adjoint its 6
+    2       3904       62464       3        -      1       0            69    1.253e-01    4.737e-01      0.000e+00    0.3898
+  ray effects (circles around the source):  r=0.15: l2 0.201, TV 4.83 (exact 0.103)  r=0.3: l2 0.105, TV 5.96 (exact 0.00739)  r=0.45: l2 0.106, TV 6.05 (exact 0.00173)
+      estimators: jump 4.159e-03, residual 5.148e-03 (/ ||I - I_h|| = 1.35, 1.67); J_h = 3.9582e-03, J - J_h = -1.0495e-04, DWR r(u_h)(z~) -1.0674e-04 (effectivity 1.02; without the defect 0.997), sum |eta_K| 3.885e-04, orthogonality defect r(u_h)(z_h) -2.10e-06, duality 2.19e-16, adjoint its 6
+    3       7744      123904       4        -      1       0           133    1.154e-01    3.839e-01      0.000e+00    0.6583
+  ray effects (circles around the source):  r=0.15: l2 0.158, TV 5.21 (exact 0.103)  r=0.3: l2 0.0737, TV 5.55 (exact 0.00739)  r=0.45: l2 0.0922, TV 7.47 (exact 0.00173)
+      estimators: jump 3.496e-03, residual 3.989e-03 (/ ||I - I_h|| = 1.4, 1.6); J_h = 3.9165e-03, J - J_h = -6.3288e-05, DWR r(u_h)(z~) -6.5479e-05 (effectivity 1.03; without the defect 1), sum |eta_K| 2.437e-04, orthogonality defect r(u_h)(z_h) -2.06e-06, duality 0.00e+00, adjoint its 5
+    4      15664      250624       4        -      1       0           181    9.116e-02    3.142e-01      0.000e+00     1.025
+  ray effects (circles around the source):  r=0.15: l2 0.107, TV 3.97 (exact 0.103)  r=0.3: l2 0.0738, TV 4.52 (exact 0.00739)  r=0.45: l2 0.078, TV 6.55 (exact 0.00173)
+      estimators: jump 2.967e-03, residual 3.025e-03 (/ ||I - I_h|| = 1.47, 1.5); J_h = 3.8587e-03, J - J_h = -5.4487e-06, DWR r(u_h)(z~) 1.4019e-05 (effectivity -2.57; without the defect -2.76), sum |eta_K| 1.505e-04, orthogonality defect r(u_h)(z_h) -1.02e-06, duality 2.25e-16, adjoint its 8
+    5      31984      511744       5        -      1       0           373    6.566e-02    2.523e-01      0.000e+00     1.623
+  ray effects (circles around the source):  r=0.15: l2 0.0399, TV 1.85 (exact 0.103)  r=0.3: l2 0.0344, TV 2.23 (exact 0.00739)  r=0.45: l2 0.0306, TV 3.62 (exact 0.00173)
+      estimators: jump 2.501e-03, residual 2.324e-03 (/ ||I - I_h|| = 1.55, 1.44); J_h = 3.8527e-03, J - J_h = 5.7419e-07, DWR r(u_h)(z~) 1.3393e-05 (effectivity 23.3; without the defect 24.7), sum |eta_K| 1.339e-04, orthogonality defect r(u_h)(z_h) -8.02e-07, duality 4.50e-16, adjoint its 9
+    6      66184     1058944       6        -      1       0           581    4.590e-02    1.876e-01      0.000e+00     2.692
+  ray effects (circles around the source):  r=0.15: l2 0.011, TV 1.06 (exact 0.103)  r=0.3: l2 0.0284, TV 1.94 (exact 0.00739)  r=0.45: l2 0.0226, TV 2.72 (exact 0.00173)
+      estimators: jump 2.130e-03, residual 1.554e-03 (/ ||I - I_h|| = 1.78, 1.3); J_h = 3.8425e-03, J - J_h = 1.0720e-05, DWR r(u_h)(z~) 7.6080e-06 (effectivity 0.71; without the defect 0.805), sum |eta_K| 8.534e-05, orthogonality defect r(u_h)(z_h) -1.02e-06, duality 0.00e+00, adjoint its 8
+    7     136519     2184304       6        -      1       0           853    3.961e-02    1.576e-01      0.000e+00      4.64
+  ray effects (circles around the source):  r=0.15: l2 0.0104, TV 1.55 (exact 0.103)  r=0.3: l2 0.0154, TV 1.9 (exact 0.00739)  r=0.45: l2 0.0103, TV 1.76 (exact 0.00173)
+      estimators: jump 1.688e-03, residual 1.035e-03 (/ ||I - I_h|| = 1.67, 1.03); J_h = 3.8511e-03, J - J_h = 2.1454e-06, DWR r(u_h)(z~) -2.1361e-06 (effectivity -0.996; without the defect -0.626), sum |eta_K| 5.356e-05, orthogonality defect r(u_h)(z_h) -7.93e-07, duality 1.86e-11, adjoint its 8
+    8     275119     4401904       7        -      1       0          1605    3.117e-02    1.386e-01      0.000e+00     8.466
+  ray effects (circles around the source):  r=0.15: l2 0.0178, TV 2.09 (exact 0.103)  r=0.3: l2 0.0182, TV 3.33 (exact 0.00739)  r=0.45: l2 0.0185, TV 3.97 (exact 0.00173)
+      estimators: jump 1.388e-03, residual 9.468e-04 (/ ||I - I_h|| = 1.57, 1.07); J_h = 3.8531e-03, J - J_h = 1.8899e-07, DWR r(u_h)(z~) -9.3435e-07 (effectivity -4.94; without the defect -3.55), sum |eta_K| 5.199e-05, orthogonality defect r(u_h)(z_h) -2.64e-07, duality 0.00e+00, adjoint its 11
+      stop: the next cycle would exceed max_dofs = 5e+06
+
++------------------------------------------+------------------+------------+------------------+
+| Total wallclock time elapsed             |     14.71s     4 |     14.72s |      14.8s     0 |
+|                                          |                  |                               |
+| Section                      | no. calls |   min time  rank |   avg time |   max time  rank |
++------------------------------------------+------------------+------------+------------------+
+| assemble                     |         9 |    0.6494s     0 |    0.6494s |    0.6494s     0 |
+| estimate                     |         9 |    0.2948s     0 |    0.2948s |    0.2948s     0 |
+| goal: adjoint                |         9 |    0.9808s     0 |    0.9808s |    0.9808s     0 |
+| goal: estimators             |         9 |     10.76s     0 |     10.76s |     10.76s     0 |
+| output                       |         9 |    0.0338s     0 |    0.0338s |    0.0338s     0 |
+| refine: adapt + balance      |         8 |    0.1909s     0 |    0.1909s |    0.1909s     0 |
+| refine: mark                 |         8 |  0.005243s     0 |  0.005243s |  0.005243s     0 |
+| refine: transfer + partition |         8 |   0.01639s     0 |   0.01639s |   0.01639s     0 |
+| setup                        |         9 |   0.05468s     0 |   0.05468s |   0.05468s     0 |
+| solve                        |         9 |   0.07408s     0 |   0.07408s |   0.07408s     0 |
+| sweep schedule               |         9 |   0.03298s     0 |   0.03298s |   0.03298s     0 |
++------------------------------------------+------------------+------------+------------------+
+transport sweeps (9): 0.0271 s avg, 0.0287 s max per rank, of which waiting for upstream ranks 1.54e-05 s avg, 7.8e-05 s max
+safe_run: peak RSS 3070 MB

@@ -1,0 +1,23 @@
+16:55:13 jump/sl: max_dofs=5e6
+16:55:27 dwr/sl: max_dofs=5e6 estimator=dwr dwr_adjoint=global
+16:56:24 jump/src: max_dofs=5e6
+16:56:37 dwr/src: max_dofs=5e6 estimator=dwr dwr_adjoint=global
+16:56:55 jump/ring: max_dofs=5e6
+16:57:11 dwr/ring: max_dofs=5e6 estimator=dwr dwr_adjoint=global
+16:57:29 residual/sl: max_dofs=5e6 estimator=residual
+16:57:46 dwr-local/sl: max_dofs=5e6 estimator=dwr
+16:58:01 p21/sl: max_dofs=5e6 px=2 ps=1
+16:58:13 hp-modal/sl: max_dofs=5e6 hp=1
+16:58:37 hp-enrich/sl: max_dofs=5e6 hp=1 hp_rule=enrich
+16:59:21 dwr-hp-modal/sl: max_dofs=5e6 hp=1 estimator=dwr dwr_adjoint=global
+17:02:32 dwr-hp-enrich/sl: max_dofs=5e6 hp=1 hp_rule=enrich-goal estimator=dwr dwr_adjoint=global
+17:04:20 diag/sl: max_dofs=1.5e6 est_out=1 dwr_adjoint=global
+17:04:34 residual/src: max_dofs=5e6 estimator=residual
+17:04:50 dwr-local/src: max_dofs=5e6 estimator=dwr
+17:05:00 p21/src: max_dofs=5e6 px=2 ps=1
+17:05:21 hp-modal/src: max_dofs=5e6 hp=1
+17:05:43 hp-enrich/src: max_dofs=5e6 hp=1 hp_rule=enrich
+17:06:07 dwr-hp-modal/src: max_dofs=5e6 hp=1 estimator=dwr dwr_adjoint=global
+17:06:57 dwr-hp-enrich/src: max_dofs=5e6 hp=1 hp_rule=enrich-goal estimator=dwr dwr_adjoint=global
+17:08:20 diag/src: max_dofs=1.5e6 est_out=1 dwr_adjoint=global
+17:08:26 done

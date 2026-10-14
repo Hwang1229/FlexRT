@@ -1,0 +1,57 @@
+2D space x 2D angle on hyperforest<4>: 4 trees (1 spatial x 4 angular), 8 MPI ranks, case solve/searchlight, sigma_s = 0, 1 moments
+cycle   elements        dofs  maxlev  balance  GMRES  lagged  moment-nodes   phi_L2_rel     I_L2_rel  max_nodal_err   time[s]
+quantity of interest disk:0.85:0.6:0.05: mean scalar flux with a smooth weight, W = 0.0023354414, exact J = 0.01079045811
+    0       1024       16384       2        -      1       0            21    5.501e-01    7.443e-01      0.000e+00  0.003037
+      degrees (px,ps: elements):  11: 100%;  near field r < 0.1: 0% of the dofs
+      estimators: jump 1.765e-02, residual 1.582e-02 (/ ||I - I_h|| = 0.987, 0.885); J_h = 7.1910e-03, J - J_h = 3.5994e-03, DWR r(u_h)(z~) 2.2042e-03 (effectivity 0.612; without the defect 0.612), sum |eta_K| 3.195e-03, orthogonality defect r(u_h)(z_h) -3.45e-08, duality 7.24e-16, adjoint its 1, enriched sweeps 2 (1024 element solves)
+      hp (enrich-goal): 0 h-refined, 46 px+1, 2 ps+1, 0 px-1, 976 ps-1; lowering bar 3e-10
+    1       1024        5632       2        -      1       0            21    2.984e-01    6.243e-01      0.000e+00   0.07047
+      degrees (px,ps: elements):  10: 95.31%  12: 0.1953%  21: 4.492%;  near field r < 0.1: 0% of the dofs
+      estimators: jump 2.459e-02, residual 1.890e-02 (/ ||I - I_h|| = 1.64, 1.26); J_h = 8.8488e-03, J - J_h = 1.9417e-03, DWR r(u_h)(z~) 2.5527e-03 (effectivity 1.31; without the defect 1.31), sum |eta_K| 5.209e-03, orthogonality defect r(u_h)(z_h) 1.87e-05, duality 0.00e+00, adjoint its 4, enriched sweeps 5 (1106 element solves)
+      hp (enrich-goal): 10 h-refined, 2 px+1, 36 ps+1, 0 px-1, 0 ps-1; lowering bar 2.04e-11
+    2       1174       12742       3        -      1       0            37    2.987e-01    4.373e-01      0.000e+00    0.1654
+      degrees (px,ps: elements):  10: 83.13%  21: 13.63%  22: 3.237%;  near field r < 0.1: 2.26% of the dofs
+      estimators: jump 1.846e-02, residual 1.824e-02 (/ ||I - I_h|| = 1.78, 1.76); J_h = 9.8151e-03, J - J_h = 9.7539e-04, DWR r(u_h)(z~) 1.0908e-04 (effectivity 0.112; without the defect 0.0951), sum |eta_K| 2.854e-03, orthogonality defect r(u_h)(z_h) 1.63e-05, duality 5.30e-16, adjoint its 5, enriched sweeps 6 (1462 element solves)
+      hp (enrich-goal): 70 h-refined, 0 px+1, 8 ps+1, 14 px-1, 21 ps-1; lowering bar 1.36e-11
+    3       2419       73370       4        -      1       0           109    1.001e-01    1.985e-01      0.000e+00    0.3996
+      degrees (px,ps: elements):  10: 47.17%  11: 0.5374%  12: 0.04134%  20: 0.8681%  21: 29.68%  22: 21.7%;  near field r < 0.1: 6.422% of the dofs
+      estimators: jump 9.397e-03, residual 7.892e-03 (/ ||I - I_h|| = 2.11, 1.77); J_h = 1.0434e-02, J - J_h = 3.5598e-04, DWR r(u_h)(z~) 3.2697e-04 (effectivity 0.919; without the defect 0.916), sum |eta_K| 1.534e-03, orthogonality defect r(u_h)(z_h) 8.01e-07, duality 4.99e-16, adjoint its 6, enriched sweeps 7 (4060 element solves)
+      hp (enrich-goal): 157 h-refined, 0 px+1, 4 ps+1, 18 px-1, 60 ps-1; lowering bar 3.58e-12
+    4       4849      220437       5        -      1       0           229    1.622e-02    7.664e-02      0.000e+00     1.646
+      degrees (px,ps: elements):  10: 24.17%  11: 0.6393%  20: 1.114%  21: 34.91%  22: 39.16%;  near field r < 0.1: 10.69% of the dofs
+      estimators: jump 5.278e-03, residual 2.317e-03 (/ ||I - I_h|| = 3.06, 1.34); J_h = 1.0782e-02, J - J_h = 8.7953e-06, DWR r(u_h)(z~) 8.6579e-06 (effectivity 0.984; without the defect 1.02), sum |eta_K| 3.684e-04, orthogonality defect r(u_h)(z_h) -2.95e-07, duality 1.61e-16, adjoint its 5, enriched sweeps 6 (9631 element solves)
+      hp (enrich-goal): 318 h-refined, 0 px+1, 5 ps+1, 35 px-1, 103 ps-1; lowering bar 6.68e-13
+    5      10339      641614       5        -      1       0           397    1.089e-02    7.020e-02      0.000e+00     5.755
+      degrees (px,ps: elements):  10: 12.55%  11: 0.5416%  12: 0.01934%  20: 0.8898%  21: 18.39%  22: 67.61%;  near field r < 0.1: 16.62% of the dofs
+      estimators: jump 4.971e-03, residual 1.676e-03 (/ ||I - I_h|| = 3.15, 1.06); J_h = 1.0787e-02, J - J_h = 3.0400e-06, DWR r(u_h)(z~) -3.9715e-07 (effectivity -0.131; without the defect -0.104), sum |eta_K| 7.948e-05, orthogonality defect r(u_h)(z_h) -8.16e-08, duality 0.00e+00, adjoint its 6, enriched sweeps 7 (26829 element solves)
+      hp (enrich-goal): 667 h-refined, 0 px+1, 22 ps+1, 10 px-1, 115 ps-1; lowering bar 2.52e-14
+    6      20989     1396338       6        -      1       0           733    8.767e-03    6.366e-02      0.000e+00        19
+      degrees (px,ps: elements):  10: 6.413%  11: 0.2906%  12: 0.01906%  20: 0.5574%  21: 19.86%  22: 72.86%;  near field r < 0.1: 17.99% of the dofs
+      estimators: jump 4.474e-03, residual 1.504e-03 (/ ||I - I_h|| = 3.12, 1.05); J_h = 1.0791e-02, J - J_h = -9.9364e-07, DWR r(u_h)(z~) -1.2944e-06 (effectivity 1.3; without the defect 1.25), sum |eta_K| 3.198e-05, orthogonality defect r(u_h)(z_h) -5.45e-08, duality 8.04e-16, adjoint its 6, enriched sweeps 7 (55982 element solves)
+      hp (enrich-goal): 1364 h-refined, 0 px+1, 35 ps+1, 13 px-1, 179 ps-1; lowering bar 7e-15
+    7      42649     2955526       6        -      1       0          1009    7.975e-03    5.976e-02      0.000e+00     47.83
+      degrees (px,ps: elements):  10: 3.587%  11: 0.1501%  12: 0.02345%  20: 0.3845%  21: 19.01%  22: 76.85%;  near field r < 0.1: 18.15% of the dofs
+      estimators: jump 4.122e-03, residual 1.425e-03 (/ ||I - I_h|| = 3.06, 1.06); J_h = 1.0789e-02, J - J_h = 1.8495e-06, DWR r(u_h)(z~) 1.8214e-06 (effectivity 0.985; without the defect 1.01), sum |eta_K| 1.418e-05, orthogonality defect r(u_h)(z_h) -5.05e-08, duality 3.22e-16, adjoint its 6, enriched sweeps 7 (119841 element solves)
+      stop: the next cycle would exceed max_dofs = 5e+06
+
++-------------------------------------------+------------------+------------+------------------+
+| Total wallclock time elapsed              |     108.3s     4 |     108.3s |     108.3s     5 |
+|                                           |                  |                               |
+| Section                       | no. calls |   min time  rank |   avg time |   max time  rank |
++-------------------------------------------+------------------+------------+------------------+
+| assemble                      |         8 |     1.526s     0 |     1.526s |     1.526s     0 |
+| estimate                      |         8 |    0.5795s     0 |    0.5795s |    0.5795s     0 |
+| goal: adjoint                 |         8 |    0.9977s     0 |    0.9977s |    0.9977s     0 |
+| goal: enriched adjoint        |         8 |     99.78s     0 |     99.78s |     99.78s     0 |
+| goal: estimators              |         8 |     3.024s     0 |     3.024s |     3.024s     0 |
+| output                        |         8 |   0.01538s     0 |   0.01538s |   0.01538s     0 |
+| refine: adapt + balance       |         7 |    0.0651s     0 |    0.0651s |    0.0651s     0 |
+| refine: enrichment prediction |         7 |     1.718s     0 |     1.718s |     1.718s     0 |
+| refine: mark                  |         7 |     1.719s     0 |     1.719s |     1.719s     0 |
+| refine: transfer + partition  |         7 |   0.04025s     0 |   0.04025s |   0.04025s     0 |
+| setup                         |         8 |    0.0331s     0 |    0.0331s |    0.0331s     0 |
+| solve                         |         8 |    0.1737s     0 |    0.1737s |    0.1737s     0 |
+| sweep schedule                |         8 |   0.01097s     0 |   0.01097s |   0.01097s     0 |
++-------------------------------------------+------------------+------------+------------------+
+transport sweeps (8): 0.0715 s avg, 0.0997 s max per rank, of which waiting for upstream ranks 0.0249 s avg, 0.0517 s max
+safe_run: peak RSS 4265 MB

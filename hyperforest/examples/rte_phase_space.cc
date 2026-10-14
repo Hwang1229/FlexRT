@@ -51,6 +51,15 @@
  * grin-radial, grin-slab[2] (benchmarks of Haque et al.), diffuse-box,
  * brdf-box (Wang et al., JQSRT 2023).
  *
+ * A posteriori estimation (goal_estimate(), predict()): besides the face
+ * jumps, the element residual + inflow jump estimator (estimator=residual)
+ * and the dual-weighted residual of a quantity of interest (qoi=disk / ring,
+ * estimator=dwr): the discrete adjoint by the transposed operator with a
+ * reverse sweep, the enriched adjoint (degrees + 1) from element problems
+ * (dwr_adjoint=local) or by reverse sweeps of them (global). hp_rule=enrich
+ * decides h / px / ps by element problems with the upwind data fixed
+ * (enrich-goal: weighted by the adjoint ones).
+ *
  * ---------------------------------------------------------------------
  */
 
@@ -129,6 +138,15 @@ namespace PhaseSpaceRTE
     double       hp_smooth  = 0.5;     // smooth in d: jump_d / top modes_d (and E_p / E_(p-1)) below this
     double       hp_coarsen = 0.05;    // lower a degree where its top-mode energy < hp_coarsen x threshold
     bool         split_out  = false;   // direction-split indicator vs true error (diagnostics)
+    // a posteriori estimation beyond the face jumps (see goal_estimate()):
+    // the marking indicator, the quantity of interest of the dual-weighted
+    // residual, how its enriched adjoint is computed, and the hp decision
+    std::string  estimator   = "jump";  // jump | residual | dwr
+    std::string  qoi         = "";      // disk:<x0>:<y0>:<r> | ring:<r0>:<w> (smooth weights, mean scalar flux)
+    std::string  dwr_adjoint = "local"; // enriched adjoint of the weights: local (element problems) | global
+    std::string  hp_rule     = "modal"; // modal | enrich (local enrichment prediction) | enrich-goal
+    bool         est_out     = false;   // per element indicators and true errors (diagnostics)
+    double       max_dofs    = 0;       // > 0: no refinement that would exceed this many dofs
     std::string  output    = "runs";
   };
 
@@ -198,6 +216,46 @@ namespace PhaseSpaceRTE
       if (piv[k] != k)
         std::swap(y[k], y[piv[k]]);
   }
+  // the transposed operations (A = P^T L U, A^T = U^T L^T P): x <- A^{-T} x
+  inline void lu_solve_T(const double *LU, const int *piv, const unsigned int n, double *x)
+  {
+    for (unsigned int r = 0; r < n; ++r)
+    {
+      double s = x[r];
+      for (unsigned int j = 0; j < r; ++j)
+        s -= LU[j * n + r] * x[j];
+      x[r] = s / LU[r * n + r];
+    }
+    for (int r = n - 1; r >= 0; --r)
+      for (unsigned int j = r + 1; j < n; ++j)
+        x[r] -= LU[j * n + r] * x[j];
+    for (int k = n - 1; k >= 0; --k)
+      if (piv[k] != k)
+        std::swap(x[k], x[piv[k]]);
+  }
+  // y = A^T x
+  inline void lu_vmult_T(const double *LU, const int *piv, const unsigned int n, const double *x, double *y)
+  {
+    double z[max_block];
+    std::copy(x, x + n, z);
+    for (unsigned int k = 0; k < n; ++k)
+      if (piv[k] != int(k))
+        std::swap(z[k], z[piv[k]]);
+    for (unsigned int r = 0; r < n; ++r)
+    {
+      double s = z[r];
+      for (unsigned int j = r + 1; j < n; ++j)
+        s += LU[j * n + r] * z[j];
+      y[r] = s;
+    }
+    for (int r = n - 1; r >= 0; --r)
+    {
+      double s = 0;
+      for (int j = 0; j <= r; ++j)
+        s += LU[j * n + r] * y[j];
+      y[r] = s;
+    }
+  }
 
 
   template <int dx>
@@ -215,6 +273,9 @@ namespace PhaseSpaceRTE
     void vmult(VectorType &dst, const VectorType &src) const;        // (A - S) src
     void sweep(VectorType &dst, const VectorType &src) const;        // ~ A^{-1}
     void precondition(VectorType &dst, const VectorType &src) const; // coarse correction + sweep
+    // the transposed operator and sweep (adjoint problems of the estimators)
+    void vmult_T(VectorType &dst, const VectorType &src) const; // A^T src
+    void sweep_T(VectorType &dst, const VectorType &src) const; // reverse local sweep, block Jacobi across ranks
     // the same on the coarse space of coarse=mirror (rank 0)
     void mirror_vmult(Vector<double> &dst, const Vector<double> &src) const; // P^T (A - S) P src
     void mirror_sweep(Vector<double> &dst, const Vector<double> &src) const; // ~ (P^T A P)^{-1} src
@@ -558,6 +619,95 @@ namespace PhaseSpaceRTE
     ModalSplit              modal_split(const int32_t i, const double *u) const;
     void                    split_output(const unsigned int cycle) const; // split_out=1
     void                    hp_stats(const unsigned int cycle) const;     // degrees, near-field dofs
+
+    // ---- estimators beyond the face jumps (goal_estimate(); estimator=residual|dwr,
+    // hp_rule=enrich|enrich-goal): element residuals, the dual-weighted residual
+    // of a quantity of interest and element problems with the upwind data
+    // fixed. Non-graded media, sigma_s = 0, no reflecting walls.
+    void make_angular_data(const CellD &c, const ElementFE &E, AngularData &A, const bool full) const;
+    // J(I) = \int w(x) phi(x) dx / \int w dx, phi = \int I ds, with a smooth
+    // (C^1) weight: disk cos^2(pi rho / 2r) for rho = |x - c| < r; ring
+    // cos^2(pi (rho - r) / 2w) for |rho - r| < w
+    struct Qoi
+    {
+      int       type = 0; // 0 none, 1 disk, 2 ring
+      Point<dx> c;
+      double    r = 0, w = 0, W = 1; // W = \int w dx
+      double    weight(const Point<dx> &x) const
+      {
+        const double rho = x.distance(c);
+        if (type == 1)
+          return rho < r ? std::pow(std::cos(0.5 * numbers::PI * rho / r), 2) : 0.0;
+        return std::abs(rho - r) < w ? std::pow(std::cos(0.5 * numbers::PI * (rho - r) / w), 2) : 0.0;
+      }
+      double reach() const // the support lies in |x - c| < reach()
+      {
+        return type == 1 ? r : r + w;
+      }
+      double width() const // the length scale of the weight
+      {
+        return type == 1 ? r : w;
+      }
+    };
+    Qoi                 qoi;
+    double              J_exact = 0, J_h = 0;
+    VectorType          adjoint, qoi_vec; // discrete adjoint: A^T z_h = j, j_i = J(psi_i)
+    unsigned int        adjoint_its = 0;
+    std::vector<double> eta_res2, eta_dwr; // per element: residual estimator^2, signed DWR contribution
+    std::vector<double> ind;               // the marking indicator (estimator != jump)
+    double              dwr_defect = 0;    // sum_K r_K(u_h)(z_h): Galerkin orthogonality up to quadrature
+    double              dwr_check  = 0;    // |j.u_h - z_h.b| / |j.u_h| (discrete duality)
+    unsigned int        enriched_its = 0, enriched_solves = 0; // dwr_adjoint=global
+    VectorType          enriched;          // dwr_adjoint=global: z~ of degrees (px + 1, ps + 1)
+    hf::DofLayout       elayout;
+    std::shared_ptr<const Utilities::MPI::Partitioner> epartitioner;
+    std::vector<QGauss<1>> gauss1; // by number of points
+    bool local_problems_ok() const;
+    void setup_qoi();
+    void qoi_spatial(const CellD &c, const ElementFE &E, double *jx) const; // (2 /) W \int_c w v_ix dx
+    void solve_adjoint();
+    void enriched_adjoint();
+    void goal_estimate(const unsigned int cycle, const double I_err, const double I_norm);
+    void est_output(const unsigned int cycle) const;
+
+    // a DG function on the mesh as the local problems see it: coefficients of
+    // the owned and the ghost elements and their degree codes (+ shift)
+    struct Field
+    {
+      const double *              owned = nullptr, *ghost = nullptr;
+      const hf::DofLayout *       lay   = nullptr;
+      const std::vector<uint8_t> *lc = nullptr, *gc = nullptr;
+      unsigned int                shift = 0; // enriched: + 17 = (px + 1, ps + 1)
+      const double *coefs(const bool g, const int32_t j) const
+      {
+        return g ? ghost + lay->ghost_start[j] : owned + lay->local_start[j];
+      }
+      unsigned int code(const bool g, const int32_t j) const
+      {
+        return (g ? (*gc)[j] : (*lc)[j]) + shift;
+      }
+    };
+    Field field(const VectorType &v) const // u_h, z_h (ghost values up to date)
+    {
+      return Field{v.begin(), v.begin() + layout.n_owned(), &layout, &dcode, &gcode, 0};
+    }
+    mutable std::map<std::pair<hf::Cell<ds>, unsigned int>, AngularData> ang_cache;
+    const AngularData &angular_data(const CellD &c, const ElementFE &E) const; // cached, without moments
+    // reference rule (m Gauss points per axis) of the spatial factor of c,
+    // composite on the pieces cut by the faces of the box source
+    void spatial_rule(const CellD &c, const unsigned int m, std::vector<std::array<double, dx>> &xi,
+                      std::vector<double> &w) const;
+    // element problem on the cell c in element i (K itself or a child of K)
+    using SiblingFn = std::function<const double *(const int child)>;
+    void local_problem(const int32_t i, const CellD &c, const ElementFE &E, const bool adjoint, const Field *outside,
+                       const SiblingFn &sibling, double *A, double *b) const;
+    // residual of u_h on element i tested with z~ (degrees Ep) and z_h: r_K(u_h)(.)
+    void element_residual(const int32_t i, const Field &U, const ElementFE &Ep, const double *zt, const double *zh,
+                          double &res2, double &jump2, double &r_zt, double &r_zh) const;
+    // enrichment prediction: ||u_o - u_0||^2 (and the same for the adjoint) of
+    // the options o = px + 1, ps + 1, h (2^D children), u_0 at the current degrees
+    void predict(const int32_t i, const Field &U, const Field *Z, std::array<double, 3> &du,
+                 std::array<double, 3> &dz) const;
     unsigned int        last_its = 0;
     mutable TimerOutput timer;
   };
@@ -604,6 +754,8 @@ namespace PhaseSpaceRTE
                                prm.ps_min + (h / 7) % (prm.ps_max - prm.ps_min + 1));
       }
     raised.assign(forest->n_local(), 0);
+    for (unsigned int k = 0; k <= 24; ++k)
+      gauss1.emplace_back(std::max(1u, k));
     const SphericalHarmonics &Y = *data.harmonics;
     n_mom                       = Y.size();
     for (unsigned int k = 0; k < n_mom; ++k)
@@ -795,7 +947,6 @@ namespace PhaseSpaceRTE
     std::map<std::pair<hf::Cell<ds>, unsigned int>, int32_t> index;
     ang.clear();
     ang_of.resize(forest->n_local());
-    const SphericalHarmonics &Y = *data.harmonics;
     for (int32_t i = 0; i < forest->n_local(); ++i)
     {
       const ElementFE &E   = efe(i);
@@ -808,14 +959,27 @@ namespace PhaseSpaceRTE
       }
       ang_of[i] = index[key] = ang.size();
       ang.emplace_back();
-      AngularData &A = ang.back();
+      make_angular_data(forest->local_cell(i), E, ang.back(), true);
+    }
+  }
+
+
+  // Angular data of the angular factor of c for the basis of E: rule,
+  // directions, basis values and derivatives; with full also the moments
+  // \int_S R_k psi_j and the fine rule for the inflow data (the local
+  // problems of the estimators need neither)
+  template <int dx>
+  void Problem<dx>::make_angular_data(const CellD &c, const ElementFE &E, AngularData &A, const bool full) const
+  {
+    const SphericalHarmonics &Y = *data.harmonics;
+    {
       A.ps           = E.ps;
       A.nS           = E.nS;
       A.S            = &E.fe.S;
       const unsigned int nS = E.nS, nqs = E.nqs;
       const QGauss<2>    q(nqs);
       std::array<double, 2> lo, hi;
-      ps.angular_box(forest->local_cell(i), lo, hi);
+      ps.angular_box(c, lo, hi);
       for (int d = 0; d < 2; ++d)
       {
         A.lo[d] = lo[d];
@@ -883,6 +1047,8 @@ namespace PhaseSpaceRTE
           A.dpsi[(k * nS + j) * 2 + 1] = gr[j][1] / hmu;
         }
       }
+      if (!full)
+        return;
 
       // angular moments in (phi, theta), where R_lm is smooth (psi_j is a
       // polynomial of degree ps in mu = cos theta: more points for ps > 1)
@@ -3830,6 +3996,1320 @@ namespace PhaseSpaceRTE
   }
 
 
+  // ---------------------------------------------------------------------
+  // Estimators beyond the face jumps (goal_estimate(), predict())
+  //
+  // Upwind DG in strong form: a(u, v) = sum_K \int_K (s.grad u + beta u) v
+  // + \int_{dK-} |s.n| (u - u_up) v, with u_up = g on the inflow boundary,
+  // and l(v) = \int q v. Element residual R = q - s.grad u_h - beta u_h,
+  // r(u_h)(v) = l(v) - a(u_h, v) = sum_K r_K(u_h)(v) with
+  //   r_K(u_h)(v) = \int_K R v + \int_{dK-} |s.n| (u_up - u_h) v.
+  // The form is adjoint consistent, so for a linear J with adjoint z
+  // (a(v, z) = J(v), transport along -s, z = 0 on the outflow boundary):
+  //   J(u) - J(u_h) = r(u_h)(z) = r(u_h)(z - z_h)  for any z_h in V_h.
+  // Indicators:
+  //   residual  eta_K^2 = h_K^2 ||R||_K^2 + h_K || |s.n|^1/2 [u_h] ||_{dK-}^2
+  //             (h_K the spatial size; L2-type estimate for transport)
+  //   dwr       eta_K = r_K(u_h)(z~ - z_h): z_h the discrete adjoint
+  //             (A^T z_h = j), z~ an enriched adjoint of degrees (px + 1,
+  //             ps + 1), either from element problems with the downwind
+  //             data z_h (dwr_adjoint=local) or from the enriched adjoint
+  //             problem itself, solved by reverse sweeps of the element
+  //             problems (dwr_adjoint=global; block Jacobi across ranks, exact
+  //             in finitely many sweeps without cycles).
+  // Element problems: with the data from outside the cell fixed (upwind for
+  // the primal, downwind for the adjoint problem), the local Galerkin problem
+  // on the cell in any basis; with the current basis it reproduces u_h|K
+  // (up to quadrature). predict() solves it with px + 1, ps + 1 and on the
+  // 2^D children (mini sweep) and returns ||u_o - u_0||^2 (and the same for
+  // the adjoint): the error reduction the option would give if the upwind
+  // data were exact (energy-type Pythagoras of nested Galerkin spaces).
+  // ---------------------------------------------------------------------
+
+  template <int dx>
+  struct TransposedOperator
+  {
+    const Problem<dx> &p;
+    void               vmult(VectorType &dst, const VectorType &src) const
+    {
+      p.vmult_T(dst, src);
+    }
+  };
+  template <int dx>
+  struct TransposedSweep
+  {
+    const Problem<dx> &p;
+    void               vmult(VectorType &dst, const VectorType &src) const
+    {
+      p.sweep_T(dst, src);
+    }
+  };
+
+
+  template <int dx>
+  bool Problem<dx>::local_problems_ok() const
+  {
+    return !optics.graded && optics.walls.empty() && !(optics.fresnel_interfaces && optics.n) && !any_scattering &&
+           !optics.mms && prm.coarse == "none";
+  }
+
+
+  // qoi=disk:x0:y0:r | ring:r0:w (ring around the centre of the box source /
+  // of the unit square): the normalisation W and the exact value from the
+  // exact scalar flux, in polar coordinates around the centre (40 Gauss
+  // points in the radius, 256 / 2048 equal steps in the angle)
+  template <int dx>
+  void Problem<dx>::setup_qoi()
+  {
+    if (prm.qoi.empty())
+      return;
+    AssertThrow(dx == 2, ExcMessage("qoi= is implemented for dim=2 (4D phase space)"));
+    std::vector<double> v;
+    std::string         kind;
+    {
+      std::stringstream ss(prm.qoi);
+      std::string       item;
+      std::getline(ss, kind, ':');
+      while (std::getline(ss, item, ':'))
+        v.push_back(std::stod(item));
+    }
+    if (kind == "disk")
+    {
+      AssertThrow(v.size() == 3, ExcMessage("qoi=disk:<x0>:<y0>:<r>"));
+      qoi.type = 1;
+      qoi.c[0] = v[0];
+      qoi.c[1] = v[1];
+      qoi.r    = v[2];
+    }
+    else if (kind == "ring")
+    {
+      AssertThrow(v.size() == 2, ExcMessage("qoi=ring:<r0>:<w>"));
+      qoi.type = 2;
+      for (int d = 0; d < dx; ++d)
+        qoi.c[d] = data.test_case == ProblemData<dx>::Case::source ? 0.5 * (data.source_lo + data.source_hi) : 0.5;
+      qoi.r = v[0];
+      qoi.w = v[1];
+      AssertThrow(qoi.w > 0 && qoi.w < qoi.r, ExcMessage("qoi ring: 0 < w < r0"));
+    }
+    else
+      AssertThrow(false, ExcMessage("qoi=disk:<x0>:<y0>:<r> | ring:<r0>:<w>"));
+    const double       r0 = qoi.type == 1 ? 0.0 : qoi.r - qoi.w, r1 = qoi.reach();
+    const QGauss<1>    gr(40);
+    const unsigned int na = qoi.type == 1 ? 256 : 2048;
+    const unsigned int P  = Utilities::MPI::n_mpi_processes(comm);
+    const bool         exact = data.has_exact_solution() && !optics.exact && !optics.inflow && !optics.source;
+    double             sum[2] = {0, 0};
+    unsigned int       k      = 0;
+    for (unsigned int a = 0; a < na; ++a)
+      for (unsigned int q = 0; q < gr.size(); ++q, ++k)
+        if (k % P == rank)
+        {
+          const double rho = r0 + (r1 - r0) * gr.point(q)[0], an = 2 * numbers::PI * (a + 0.5) / na;
+          Point<dx>    x   = qoi.c;
+          x[0] += rho * std::cos(an);
+          x[1] += rho * std::sin(an);
+          const double w = gr.weight(q) * (r1 - r0) * rho * 2 * numbers::PI / na * qoi.weight(x);
+          sum[0] += w;
+          if (exact && w != 0.0)
+            sum[1] += w * data.exact_scalar_flux(x);
+        }
+    MPI_Allreduce(MPI_IN_PLACE, sum, 2, MPI_DOUBLE, MPI_SUM, comm);
+    qoi.W   = sum[0];
+    J_exact = exact ? sum[1] / sum[0] : std::numeric_limits<double>::quiet_NaN();
+    bool inside = true;
+    for (int d = 0; d < dx; ++d)
+      inside = inside && qoi.c[d] - r1 >= 0 && qoi.c[d] + r1 <= 1;
+    pcout << "quantity of interest " << prm.qoi << ": mean scalar flux with a smooth weight, W = " << std::setprecision(8)
+          << qoi.W << ", exact J = " << std::setprecision(10) << J_exact << (inside ? "" : " (support leaves the unit square!)")
+          << std::endl;
+  }
+
+
+  // jx[ix] = (2 /) W \int_c w(x) v_ix(x) dx (2: the symmetric half mu < 0 of
+  // the 4D phase space), on 4 x (cell size / width of w) copies of a Gauss rule
+  template <int dx>
+  void Problem<dx>::qoi_spatial(const CellD &c, const ElementFE &E, double *jx) const
+  {
+    std::fill(jx, jx + E.nX, 0.0);
+    if (qoi.type == 0)
+      return;
+    const Geo g = geo(c);
+    Point<dx> lo, hi;
+    for (int v = 0; v < (1 << dx); ++v)
+    {
+      double xi[dx];
+      for (int d = 0; d < dx; ++d)
+        xi[d] = (v >> d) & 1;
+      Point<dx>     x;
+      Tensor<2, dx> J;
+      map(g, xi, x, J);
+      for (int d = 0; d < dx; ++d)
+      {
+        lo[d] = v == 0 ? x[d] : std::min(lo[d], x[d]);
+        hi[d] = v == 0 ? x[d] : std::max(hi[d], x[d]);
+      }
+    }
+    double dmin2 = 0, dmax2 = 0, h = 0;
+    for (int d = 0; d < dx; ++d)
+    {
+      const double a = std::max({lo[d] - qoi.c[d], 0.0, qoi.c[d] - hi[d]});
+      const double b = std::max(std::abs(lo[d] - qoi.c[d]), std::abs(hi[d] - qoi.c[d]));
+      dmin2 += a * a;
+      dmax2 += b * b;
+      h = std::max(h, hi[d] - lo[d]);
+    }
+    if (std::sqrt(dmin2) >= qoi.reach() || (qoi.type == 2 && std::sqrt(dmax2) <= qoi.r - qoi.w))
+      return;
+    const unsigned int  n_sub = std::min(32, std::max(1, int(std::ceil(4 * h / qoi.width()))));
+    const QIterated<dx> q(gauss1[E.px + 2], n_sub);
+    const double        factor = (ProblemData<dx>::mu_symmetric ? 2.0 : 1.0) / qoi.W;
+    std::vector<double> vv(E.nX);
+    for (unsigned int k = 0; k < q.size(); ++k)
+    {
+      double xi[dx];
+      for (int d = 0; d < dx; ++d)
+        xi[d] = q.point(k)[d];
+      Point<dx>     x;
+      Tensor<2, dx> J;
+      map(g, xi, x, J);
+      const double wq = qoi.weight(x);
+      if (wq == 0.0)
+        continue;
+      E.fe.X.values(xi, vv.data());
+      const double f = factor * wq * determinant(J) * q.weight(k);
+      for (unsigned int ix = 0; ix < E.nX; ++ix)
+        jx[ix] += f * vv[ix];
+    }
+  }
+
+
+  // dst = A^T src (the block part; no scattering / diffuse walls)
+  template <int dx>
+  void Problem<dx>::vmult_T(VectorType &dst, const VectorType &src) const
+  {
+    dst = 0; // with the ghost entries, which collect the couplings to other ranks
+    const int32_t N = forest->n_local();
+    double *      dl = dst.begin();
+    double        y[max_block];
+    for (int32_t i = 0; i < N; ++i)
+    {
+      const ElementFE &E = efe(i);
+      const double *   s = ldofs(src, i);
+      lu_vmult_T(&diag[diag_start[i]], &piv[layout.local_start[i]], E.n, s, y);
+      double *d = dl + layout.local_start[i];
+      for (unsigned int r = 0; r < E.n; ++r)
+        d[r] += y[r];
+      for (int64_t k = row_start[i]; k < row_start[i + 1]; ++k)
+      {
+        const OffBlock &ob   = offs[k];
+        const auto &    rows = E.face_dofs[ob.frow];
+        const auto &    cols = cfe(ob.col).face_dofs[ob.fcol];
+        double *        dj   = ob.col >= 0 ? dl + layout.local_start[ob.col] :
+                                             dl + layout.n_owned() + layout.ghost_start[-ob.col - 1];
+        const double *  Bv   = &off_vals[ob.offset];
+        for (unsigned int a = 0; a < rows.size(); ++a)
+        {
+          const double sa = s[rows[a]];
+          if (sa != 0.0)
+            for (unsigned int j = 0; j < cols.size(); ++j)
+              dj[cols[j]] += Bv[a * cols.size() + j] * sa;
+        }
+      }
+    }
+    dst.compress(VectorOperation::add);
+  }
+
+
+  // L^T y = r for the local part L of the sweep (diagonal blocks and the
+  // honored local couplings): in reverse flow order y_i = D_i^-T (r_i - sum
+  // over the readers j of i of B_ji^T y_j); couplings to other ranks are
+  // dropped (block Jacobi across ranks, FGMRES converges in about as many
+  // iterations as rank crossings along the characteristics)
+  template <int dx>
+  void Problem<dx>::sweep_T(VectorType &dst, const VectorType &src) const
+  {
+    dst = src;
+    double *y = dst.begin();
+    for (int32_t k = int32_t(order.size()) - 1; k >= 0; --k)
+    {
+      const int32_t    i  = order[k];
+      const ElementFE &E  = efe(i);
+      double *         yi = y + layout.local_start[i];
+      lu_solve_T(&diag[diag_start[i]], &piv[layout.local_start[i]], E.n, yi);
+      for (int64_t m = row_start[i]; m < row_start[i + 1]; ++m)
+      {
+        const OffBlock &ob = offs[m];
+        if (!honored[m] || ob.col < 0 || ob.col == i)
+          continue;
+        const auto &  rows = E.face_dofs[ob.frow];
+        const auto &  cols = efe(ob.col).face_dofs[ob.fcol];
+        double *      yj   = y + layout.local_start[ob.col];
+        const double *Bv   = &off_vals[ob.offset];
+        for (unsigned int a = 0; a < rows.size(); ++a)
+        {
+          const double ya = yi[rows[a]];
+          if (ya != 0.0)
+            for (unsigned int j = 0; j < cols.size(); ++j)
+              yj[cols[j]] -= Bv[a * cols.size() + j] * ya;
+        }
+      }
+    }
+  }
+
+
+  // the discrete adjoint A^T z_h = j of the quantity of interest
+  template <int dx>
+  void Problem<dx>::solve_adjoint()
+  {
+    TimerOutput::Scope t(timer, "goal: adjoint");
+    AssertThrow(!any_scattering && n_bslots == 0 && brdf_K == 0,
+                ExcMessage("the adjoint solve supports sigma_s = 0 without diffuse / BRDF walls"));
+    qoi_vec.reinit(partitioner);
+    std::vector<double> jx(max_n), sp(64);
+    for (int32_t i = 0; i < forest->n_local(); ++i)
+    {
+      const ElementFE &  E  = efe(i);
+      const AngularData &AD = ang[ang_of[i]];
+      qoi_spatial(forest->local_cell(i), E, jx.data());
+      bool any = false;
+      for (unsigned int ix = 0; ix < E.nX; ++ix)
+        any = any || jx[ix] != 0.0;
+      if (!any)
+        continue;
+      std::fill(sp.begin(), sp.begin() + E.nS, 0.0);
+      for (unsigned int a = 0; a < AD.w.size(); ++a)
+        for (unsigned int is = 0; is < E.nS; ++is)
+          sp[is] += AD.w[a] * AD.psi[a * E.nS + is];
+      double *j = ldofs(qoi_vec, i);
+      for (unsigned int ix = 0; ix < E.nX; ++ix)
+        for (unsigned int is = 0; is < E.nS; ++is)
+          j[ix * E.nS + is] = jx[ix] * sp[is];
+    }
+    adjoint.reinit(partitioner);
+    J_h = qoi_vec * solution;
+    const double jn = qoi_vec.l2_norm();
+    adjoint_its     = 0;
+    if (jn == 0)
+      return;
+    SolverControl control(prm.max_its, prm.tol * jn);
+    fgmres(TransposedOperator<dx>{*this}, adjoint, qoi_vec, TransposedSweep<dx>{*this}, control, 98);
+    adjoint_its = control.last_step();
+    // discrete duality j.u_h = z_h.b (up to the two solver tolerances)
+    dwr_check = std::abs(J_h - adjoint * rhs) / std::max(std::abs(J_h), 1e-300);
+  }
+
+
+  template <int dx>
+  const typename Problem<dx>::AngularData &Problem<dx>::angular_data(const CellD &c, const ElementFE &E) const
+  {
+    const auto key = std::make_pair(ps.angular_cell(c), E.ps);
+    auto       it  = ang_cache.find(key);
+    if (it == ang_cache.end())
+    {
+      it = ang_cache.emplace(key, AngularData()).first;
+      make_angular_data(c, E, it->second, false);
+    }
+    return it->second;
+  }
+
+
+  template <int dx>
+  void Problem<dx>::spatial_rule(const CellD &c, const unsigned int m, std::vector<std::array<double, dx>> &xi,
+                                 std::vector<double> &w) const
+  {
+    std::array<std::vector<double>, dx> br;
+    for (int d = 0; d < dx; ++d)
+      br[d] = {0.0, 1.0};
+    if (data.test_case == ProblemData<dx>::Case::source && !optics.source)
+    {
+      const Geo g = geo(c);
+      Point<dx> corners[1 << dx], lo, hi;
+      for (int v = 0; v < (1 << dx); ++v)
+      {
+        double xr[dx];
+        for (int d = 0; d < dx; ++d)
+          xr[d] = (v >> d) & 1;
+        Tensor<2, dx> J;
+        map(g, xr, corners[v], J);
+      }
+      if (SpaceAngle::axis_parallel_box(corners, lo, hi))
+        for (int d = 0; d < dx; ++d)
+        {
+          for (const double e : {data.source_lo, data.source_hi})
+          {
+            const double t = (e - lo[d]) / (hi[d] - lo[d]);
+            if (t > 1e-12 && t < 1.0 - 1e-12)
+              br[d].push_back(t);
+          }
+          std::sort(br[d].begin(), br[d].end());
+        }
+    }
+    const QGauss<1> &                   g1 = gauss1[m];
+    std::array<std::vector<double>, dx> pt, wt;
+    for (int d = 0; d < dx; ++d)
+      for (size_t p = 0; p + 1 < br[d].size(); ++p)
+        for (unsigned int q = 0; q < g1.size(); ++q)
+        {
+          pt[d].push_back(br[d][p] + (br[d][p + 1] - br[d][p]) * g1.point(q)[0]);
+          wt[d].push_back(g1.weight(q) * (br[d][p + 1] - br[d][p]));
+        }
+    size_t total = 1;
+    for (int d = 0; d < dx; ++d)
+      total *= pt[d].size();
+    xi.resize(total);
+    w.resize(total);
+    for (size_t k = 0; k < total; ++k)
+    {
+      size_t r = k;
+      w[k]     = 1;
+      for (int d = 0; d < dx; ++d)
+      {
+        xi[k][d] = pt[d][r % pt[d].size()];
+        w[k] *= wt[d][r % pt[d].size()];
+        r /= pt[d].size();
+      }
+    }
+  }
+
+
+  // Faces of a cell c in element K as pieces with a single source of the
+  // values outside: a sibling inside K (-1), the domain boundary (-2), or
+  // the face neighbour nbs[p] of K; [lo, hi] in the reference coordinates of c
+  template <int D>
+  struct LocalPiece
+  {
+    std::array<double, D> lo, hi;
+    int                   nb;
+  };
+
+  // Tensor rule on the face piece [lo, hi] (normal axis nrm at side): m_x
+  // Gauss points on the tangential spatial axes, m_s on the angular ones,
+  // each repeated `copies` times; calls fn(xi, w) with the reference weight
+  template <int D, int dx, typename F>
+  void for_face_points(const std::vector<QGauss<1>> &gauss1, const std::array<double, D> &lo,
+                       const std::array<double, D> &hi, const int nrm, const int side, const unsigned int m_x,
+                       const unsigned int m_s, const unsigned int copies, F &&fn)
+  {
+    std::array<std::vector<double>, D> pt, wt;
+    for (int d = 0; d < D; ++d)
+    {
+      if (d == nrm)
+      {
+        pt[d] = {double(side)};
+        wt[d] = {1.0};
+        continue;
+      }
+      const QGauss<1> &g = gauss1[d < dx ? m_x : m_s];
+      const double     h = (hi[d] - lo[d]) / copies;
+      for (unsigned int c = 0; c < copies; ++c)
+        for (unsigned int q = 0; q < g.size(); ++q)
+        {
+          pt[d].push_back(lo[d] + h * (c + g.point(q)[0]));
+          wt[d].push_back(g.weight(q) * h);
+        }
+    }
+    size_t total = 1;
+    for (int d = 0; d < D; ++d)
+      total *= pt[d].size();
+    std::array<double, D> xi;
+    for (size_t k = 0; k < total; ++k)
+    {
+      size_t r = k;
+      double w = 1;
+      for (int d = 0; d < D; ++d)
+      {
+        xi[d] = pt[d][r % pt[d].size()];
+        w *= wt[d][r % pt[d].size()];
+        r /= pt[d].size();
+      }
+      fn(xi, w);
+    }
+  }
+
+
+  // The element problem on the cell c of element i (K itself, or a child of
+  // K) with the basis E (A: n x n, a_c(psi_j, psi_i) at [i n + j], not
+  // factored; nullptr: data only). Data b: primal (adjoint = false) the
+  // source and \int_{dc-} |s.n| u_out v; adjoint the quantity of interest
+  // and \int_{dc+} |s.n| z_out v. Values outside c: siblings in K from
+  // `sibling` (by child id), beyond K the field `outside` of the face
+  // neighbours of K, on the domain boundary the inflow data (primal) or 0.
+  template <int dx>
+  void Problem<dx>::local_problem(const int32_t i, const CellD &c, const ElementFE &E, const bool adjoint,
+                                  const Field *outside, const SiblingFn &sibling, double *A, double *b) const
+  {
+    const CellD &      K  = forest->local_cell(i);
+    const Geo          g  = geo(c);
+    const AngularData &AD = angular_data(c, E);
+    const unsigned int nX = E.nX, nS = E.nS, n = E.n;
+    const double       hphi = AD.hi[0] - AD.lo[0], hmu = AD.hi[1] - AD.lo[1];
+    const unsigned int mat  = tree_material[g.tree];
+    if (A)
+      std::fill(A, A + size_t(n) * n, 0.0);
+    std::fill(b, b + n, 0.0);
+    std::vector<std::array<double, dx>> xs;
+    std::vector<double>                 ws, vx(nX);
+
+    // volume: (s . grad u + beta u) v (as in assemble())
+    if (A)
+    {
+      spatial_rule(c, E.nqx, xs, ws);
+      const unsigned int                      nq = xs.size();
+      std::vector<std::vector<double>>        val(nq, std::vector<double>(nX));
+      std::vector<std::vector<Tensor<1, dx>>> grad(nq, std::vector<Tensor<1, dx>>(nX));
+      std::vector<double>                     JxW(nq), G(nX * nX);
+      std::vector<Tensor<1, dx>>              gr(nX);
+      for (unsigned int q = 0; q < nq; ++q)
+      {
+        Point<dx>     x;
+        Tensor<2, dx> J;
+        map(g, xs[q].data(), x, J);
+        JxW[q]                    = determinant(J) * ws[q];
+        const Tensor<2, dx> JinvT = transpose(invert(J));
+        E.fe.X.values(xs[q].data(), val[q].data(), gr.data());
+        for (unsigned int j = 0; j < nX; ++j)
+          grad[q][j] = JinvT * gr[j];
+      }
+      for (unsigned int a = 0; a < AD.w.size(); ++a)
+      {
+        const double *psi = &AD.psi[a * nS];
+        std::fill(G.begin(), G.end(), 0.0);
+        for (unsigned int q = 0; q < nq; ++q)
+          for (unsigned int ix = 0; ix < nX; ++ix)
+          {
+            const double vi = val[q][ix] * JxW[q];
+            for (unsigned int jx = 0; jx < nX; ++jx)
+              G[ix * nX + jx] += vi * (AD.s[a] * grad[q][jx] + data.beta * val[q][jx]);
+          }
+        for (unsigned int ix = 0; ix < nX; ++ix)
+          for (unsigned int is = 0; is < nS; ++is)
+            for (unsigned int jx = 0; jx < nX; ++jx)
+            {
+              const double gij = AD.w[a] * psi[is] * G[ix * nX + jx];
+              double *     Ar  = A + size_t(ix * nS + is) * n + jx * nS;
+              for (unsigned int js = 0; js < nS; ++js)
+                Ar[js] += gij * psi[js];
+            }
+      }
+    }
+
+    // volume data: the source (cut at the faces of the box source), the
+    // weight of the quantity of interest
+    if (!adjoint)
+    {
+      spatial_rule(c, E.px + 2, xs, ws);
+      for (unsigned int q = 0; q < xs.size(); ++q)
+      {
+        Point<dx>     x;
+        Tensor<2, dx> J;
+        map(g, xs[q].data(), x, J);
+        const double JxW = determinant(J) * ws[q];
+        bool         got = false;
+        for (unsigned int a = 0; a < AD.w.size(); ++a)
+        {
+          const double src = source_value(x, AD.phi[a], AD.mu[a], mat);
+          if (src == 0.0)
+            continue;
+          if (!got)
+            E.fe.X.values(xs[q].data(), vx.data());
+          got = true;
+          for (unsigned int ix = 0; ix < nX; ++ix)
+            for (unsigned int is = 0; is < nS; ++is)
+              b[ix * nS + is] += JxW * AD.w[a] * src * vx[ix] * AD.psi[a * nS + is];
+        }
+      }
+    }
+    else if (qoi.type > 0)
+    {
+      qoi_spatial(c, E, vx.data());
+      for (unsigned int a = 0; a < AD.w.size(); ++a)
+        for (unsigned int ix = 0; ix < nX; ++ix)
+          if (vx[ix] != 0.0)
+            for (unsigned int is = 0; is < nS; ++is)
+              b[ix * nS + is] += vx[ix] * AD.w[a] * AD.psi[a * nS + is];
+    }
+
+    // spatial faces: inflow mass terms (matrix), outside values (data)
+    const double          tK = double(c.length()) / K.length();
+    std::array<double, D> oK;
+    for (int d = 0; d < D; ++d)
+      oK[d] = double(c.x[d] - K.x[d]) / K.length();
+    std::vector<hf::FaceNeighbor<D>> nbs;
+    std::vector<LocalPiece<D>>       pieces;
+    std::vector<double>              vs(nS), vc(n);
+    for (int f = 0; f < 2 * dx; ++f)
+    {
+      const int    nrm  = f / 2;
+      const double sign = (f & 1) ? 1.0 : -1.0;
+      const bool   on_K = (f & 1) ? oK[nrm] + tK > 1.0 - 1e-12 : oK[nrm] < 1e-12;
+      LocalPiece<D> full;
+      for (int d = 0; d < D; ++d)
+      {
+        full.lo[d] = 0.0;
+        full.hi[d] = 1.0;
+      }
+      pieces.clear();
+      int bid = -1;
+      if (!on_K)
+      {
+        full.nb = -1;
+        pieces.push_back(full);
+      }
+      else
+      {
+        forest->face_neighbors(i, f, nbs);
+        if (nbs.empty())
+        {
+          full.nb = -2;
+          pieces.push_back(full);
+          bid = ps.connectivity->boundary_id(K.tree, f);
+        }
+        for (size_t p = 0; p < nbs.size(); ++p)
+        {
+          LocalPiece<D> P;
+          P.nb       = p;
+          bool empty = false;
+          for (int d = 0; d < D; ++d)
+          {
+            P.lo[d] = d == nrm ? 0.0 : std::max(0.0, (nbs[p].lo[d] - oK[d]) / tK);
+            P.hi[d] = d == nrm ? 0.0 : std::min(1.0, (nbs[p].hi[d] - oK[d]) / tK);
+            empty   = empty || (d != nrm && P.hi[d] <= P.lo[d] + 1e-12);
+          }
+          if (!empty)
+            pieces.push_back(P);
+        }
+      }
+      const bool data_face = !adjoint && bid >= 0 && (optics.inflow || data.inflow_on_boundary(bid));
+      const unsigned int m_x = std::max(E.px, mpx_all) + 1, m_s = std::max(E.ps, mps_all) + 2;
+      for (const LocalPiece<D> &P : pieces)
+        for_face_points<D, dx>(
+          gauss1, P.lo, P.hi, nrm, f & 1, m_x, m_s, data_face ? 4 : 1, [&](const std::array<double, D> &xi, const double w) {
+            Point<dx>     x;
+            Tensor<2, dx> J;
+            map(g, xi.data(), x, J);
+            const Tensor<2, dx> cof = cofactor(J);
+            Tensor<1, dx>       N;
+            for (int a = 0; a < dx; ++a)
+              N[a] = sign * cof[a][nrm];
+            const double phi = AD.lo[0] + hphi * xi[dx], mu = AD.lo[1] + hmu * xi[dx + 1];
+            const double sn  = ProblemData<dx>::direction(phi, mu) * N;
+            const bool   in  = sn < 0;
+            const bool   need_data = sn != 0.0 && in != adjoint && (P.nb != -2 || data_face);
+            if (!(in && A) && !need_data)
+              return;
+            E.fe.X.values(xi.data(), vx.data());
+            E.fe.S.values(xi.data() + dx, vs.data());
+            for (const unsigned int a : E.face_dofs[f])
+              vc[a] = vx[a / nS] * vs[a % nS];
+            const double ww = std::abs(sn) * w * hphi * hmu;
+            if (in && A)
+              for (const unsigned int a : E.face_dofs[f])
+                for (const unsigned int bb : E.face_dofs[f])
+                  A[size_t(a) * n + bb] += ww * vc[a] * vc[bb];
+            if (!need_data)
+              return;
+            double val = 0;
+            if (P.nb == -1)
+            {
+              const double *        cs = sibling(c.child_id() ^ (1 << nrm));
+              std::array<double, D> xo = xi;
+              xo[nrm]                  = 1.0 - xo[nrm];
+              val                      = E.fe.value(cs, xo.data());
+            }
+            else if (P.nb == -2)
+              val = inflow_value(x, phi, mu, bid);
+            else
+            {
+              const auto &          nb = nbs[P.nb];
+              std::array<double, D> xk;
+              for (int d = 0; d < D; ++d)
+                xk[d] = oK[d] + tK * xi[d];
+              const auto xn = nb.map(xk);
+              val = fes[outside->code(nb.ghost, nb.index)]->fe.value(outside->coefs(nb.ghost, nb.index), xn.data());
+            }
+            if (val != 0.0)
+              for (const unsigned int a : E.face_dofs[f])
+                b[a] += ww * val * vc[a];
+          });
+    }
+  }
+
+
+  // r_K(u_h)(z~) and r_K(u_h)(z_h) on the same rule (z~: degrees of Ep, z_h:
+  // of the element; either may be nullptr), ||R||_K^2 and the inflow jumps
+  // \int_{dK-} |s.n| [u_h]^2; Gauss rules of Ep (cut at the faces of the box
+  // source; on inflow boundaries with data 4 copies)
+  template <int dx>
+  void Problem<dx>::element_residual(const int32_t i, const Field &U, const ElementFE &Ep, const double *zt,
+                                     const double *zh, double &res2, double &jump2, double &r_zt,
+                                     double &r_zh) const
+  {
+    const CellD &      K  = forest->local_cell(i);
+    const Geo          g  = geo(K);
+    const ElementFE &  E  = efe(i);
+    const AngularData &AP = angular_data(K, Ep);
+    const double       hphi = AP.hi[0] - AP.lo[0], hmu = AP.hi[1] - AP.lo[1];
+    const unsigned int mat = tree_material[g.tree], nX = E.nX, nS = E.nS, nA = AP.w.size();
+    const double *     u = U.coefs(false, i);
+    res2 = jump2 = r_zt = r_zh = 0;
+    // u_h, z_h, z~ contracted with the angular basis at the angular points
+    std::vector<double> tu(nA * nX), tz(nA * nX, 0.0), tt(nA * Ep.nX, 0.0), vs(nS);
+    for (unsigned int a = 0; a < nA; ++a)
+    {
+      const double xs[2] = {(AP.phi[a] - AP.lo[0]) / hphi, (AP.mu[a] - AP.lo[1]) / hmu};
+      E.fe.S.values(xs, vs.data());
+      for (unsigned int ix = 0; ix < nX; ++ix)
+      {
+        double su = 0, sz = 0;
+        for (unsigned int is = 0; is < nS; ++is)
+        {
+          su += u[ix * nS + is] * vs[is];
+          if (zh)
+            sz += zh[ix * nS + is] * vs[is];
+        }
+        tu[a * nX + ix] = su;
+        tz[a * nX + ix] = sz;
+      }
+      if (zt)
+        for (unsigned int ix = 0; ix < Ep.nX; ++ix)
+        {
+          double s = 0;
+          for (unsigned int is = 0; is < Ep.nS; ++is)
+            s += zt[ix * Ep.nS + is] * AP.psi[a * Ep.nS + is];
+          tt[a * Ep.nX + ix] = s;
+        }
+    }
+    std::vector<std::array<double, dx>> xs;
+    std::vector<double>                 ws, vx(nX), vxp(Ep.nX);
+    std::vector<Tensor<1, dx>>          gref(nX), gx(nX);
+    spatial_rule(K, Ep.px + 1, xs, ws);
+    for (unsigned int q = 0; q < xs.size(); ++q)
+    {
+      Point<dx>     x;
+      Tensor<2, dx> J;
+      map(g, xs[q].data(), x, J);
+      const double        JxW   = determinant(J) * ws[q];
+      const Tensor<2, dx> JinvT = transpose(invert(J));
+      E.fe.X.values(xs[q].data(), vx.data(), gref.data());
+      for (unsigned int ix = 0; ix < nX; ++ix)
+        gx[ix] = JinvT * gref[ix];
+      if (zt)
+        Ep.fe.X.values(xs[q].data(), vxp.data());
+      for (unsigned int a = 0; a < nA; ++a)
+      {
+        double uq = 0, su = 0, zq = 0, tq = 0;
+        for (unsigned int ix = 0; ix < nX; ++ix)
+        {
+          uq += vx[ix] * tu[a * nX + ix];
+          su += (AP.s[a] * gx[ix]) * tu[a * nX + ix];
+          zq += vx[ix] * tz[a * nX + ix];
+        }
+        if (zt)
+          for (unsigned int ix = 0; ix < Ep.nX; ++ix)
+            tq += vxp[ix] * tt[a * Ep.nX + ix];
+        const double R  = source_value(x, AP.phi[a], AP.mu[a], mat) - su - data.beta * uq;
+        const double wa = JxW * AP.w[a];
+        res2 += wa * R * R;
+        r_zt += wa * R * tq;
+        r_zh += wa * R * zq;
+      }
+    }
+    // inflow faces
+    std::vector<hf::FaceNeighbor<D>> nbs;
+    for (int f = 0; f < 2 * dx; ++f)
+    {
+      const int    nrm  = f / 2;
+      const double sign = (f & 1) ? 1.0 : -1.0;
+      forest->face_neighbors(i, f, nbs);
+      const int  bid       = nbs.empty() ? ps.connectivity->boundary_id(K.tree, f) : -1;
+      const bool data_face = bid >= 0 && (optics.inflow || data.inflow_on_boundary(bid));
+      const unsigned int m_x = std::max(Ep.px, mpx_all) + 1, m_s = std::max(Ep.ps, mps_all) + 2;
+      for (size_t p = 0; p < std::max<size_t>(1, nbs.size()); ++p)
+      {
+        std::array<double, D> lo, hi;
+        for (int d = 0; d < D; ++d)
+        {
+          lo[d] = nbs.empty() ? 0.0 : nbs[p].lo[d];
+          hi[d] = nbs.empty() ? 1.0 : nbs[p].hi[d];
+        }
+        for_face_points<D, dx>(gauss1, lo, hi, nrm, f & 1, m_x, m_s, data_face ? 4 : 1,
+                               [&](const std::array<double, D> &xi, const double w) {
+                                 Point<dx>     x;
+                                 Tensor<2, dx> J;
+                                 map(g, xi.data(), x, J);
+                                 const Tensor<2, dx> cof = cofactor(J);
+                                 Tensor<1, dx>       N;
+                                 for (int a = 0; a < dx; ++a)
+                                   N[a] = sign * cof[a][nrm];
+                                 const double phi = AP.lo[0] + hphi * xi[dx], mu = AP.lo[1] + hmu * xi[dx + 1];
+                                 const double sn  = ProblemData<dx>::direction(phi, mu) * N;
+                                 if (sn >= 0)
+                                   return;
+                                 double uo = 0;
+                                 if (!nbs.empty())
+                                 {
+                                   const auto xn = nbs[p].map(xi);
+                                   uo = fes[U.code(nbs[p].ghost, nbs[p].index)]->fe.value(
+                                     U.coefs(nbs[p].ghost, nbs[p].index), xn.data());
+                                 }
+                                 else if (data_face)
+                                   uo = inflow_value(x, phi, mu, bid);
+                                 const double jmp = uo - E.fe.value(u, xi.data());
+                                 const double ww  = -sn * w * hphi * hmu;
+                                 jump2 += ww * jmp * jmp;
+                                 if (zt)
+                                   r_zt += ww * jmp * Ep.fe.value(zt, xi.data());
+                                 if (zh)
+                                   r_zh += ww * jmp * E.fe.value(zh, xi.data());
+                               });
+      }
+    }
+  }
+
+
+  // dwr_adjoint=global: the adjoint in the enriched space (degrees px + 1,
+  // ps + 1 on every element) by reverse sweeps of the element problems with
+  // the enriched downwind data: exact within a rank (reverse flow order), the
+  // values of other ranks from the previous sweep; after the first sweep only
+  // the elements whose face neighbours changed are solved again, until no
+  // value changes by more than 1e-12 relative (without cycles: as many
+  // sweeps as rank crossings along the characteristics, plus one)
+  template <int dx>
+  void Problem<dx>::enriched_adjoint()
+  {
+    TimerOutput::Scope        t(timer, "goal: enriched adjoint");
+    const int32_t             N = forest->n_local();
+    std::vector<unsigned int> ne(N);
+    for (int32_t i = 0; i < N; ++i)
+      ne[i] = fes[dcode[i] + 17]->n;
+    epartitioner = hf::make_partitioner(*forest, ne, elayout);
+    enriched.reinit(epartitioner);
+    const Field ZT{enriched.begin(), enriched.begin() + elayout.n_owned(), &elayout, &dcode, &gcode, 17};
+    const SiblingFn                  none = [](int) -> const double * { return nullptr; };
+    // now: changed in this sweep; done: solved in this sweep; pending: a face
+    // neighbour changed after the element was solved (cycles in the flow
+    // graph of a rank, distorted meshes), so it is solved again next sweep
+    std::vector<char>                now(N), done(N), pending(N, 1), next(N), gchanged(forest->n_ghosts(), 0);
+    std::vector<double>              A, b, gold;
+    std::vector<int>                 pv;
+    std::vector<hf::FaceNeighbor<D>> nbs;
+    // a change that matters: above 1e-12 of the element's largest value
+    // (exact after finitely many sweeps without cycles; with cycles the
+    // iteration converges to this tolerance)
+    const auto changed = [](const double *a, const double *c, const unsigned int n) {
+      double d = 0, m = 0;
+      for (unsigned int r = 0; r < n; ++r)
+      {
+        d = std::max(d, std::abs(a[r] - c[r]));
+        m = std::max(m, std::max(std::abs(a[r]), std::abs(c[r])));
+      }
+      return char(d > 1e-12 * m);
+    };
+    enriched_solves = 0;
+    for (enriched_its = 1;; ++enriched_its)
+    {
+      std::fill(now.begin(), now.end(), 0);
+      std::fill(done.begin(), done.end(), 0);
+      std::fill(next.begin(), next.end(), 0);
+      for (int32_t k = N - 1; k >= 0; --k)
+      {
+        const int32_t i    = order[k];
+        bool          need = pending[i];
+        for (int f = 0; f < 2 * dx && !need; ++f)
+        {
+          forest->face_neighbors(i, f, nbs);
+          for (const auto &nb : nbs)
+            need = need || (nb.ghost ? gchanged[nb.index] : now[nb.index]);
+        }
+        done[i] = 1;
+        if (!need)
+          continue;
+        const ElementFE &Ep = *fes[dcode[i] + 17];
+        A.resize(size_t(Ep.n) * Ep.n);
+        b.resize(Ep.n);
+        pv.resize(Ep.n);
+        local_problem(i, forest->local_cell(i), Ep, true, &ZT, none, A.data(), b.data());
+        lu_factor(A.data(), pv.data(), Ep.n);
+        lu_solve_T(A.data(), pv.data(), Ep.n, b.data());
+        double *z = enriched.begin() + elayout.local_start[i];
+        now[i]    = changed(z, b.data(), Ep.n);
+        std::copy(b.begin(), b.end(), z);
+        ++enriched_solves;
+        // the adjoint of an upstream neighbour c (i reads c: a coupling of
+        // row i) reads z~_i; solved already in this sweep: a cycle
+        if (now[i])
+          for (int64_t m = row_start[i]; m < row_start[i + 1]; ++m)
+            if (offs[m].col >= 0 && offs[m].col != i && done[offs[m].col])
+              next[offs[m].col] = 1;
+      }
+      std::swap(pending, next);
+      const double *gv = enriched.begin() + elayout.n_owned();
+      gold.assign(gv, gv + elayout.ghost_start.back());
+      enriched.update_ghost_values();
+      int64_t n_changed = 0;
+      for (int32_t j = 0; j < forest->n_ghosts(); ++j)
+      {
+        gchanged[j] = changed(&gold[elayout.ghost_start[j]], gv + elayout.ghost_start[j], elayout.n_ghost_dofs(j));
+        n_changed += gchanged[j];
+      }
+      for (int32_t i = 0; i < N; ++i)
+        n_changed += pending[i];
+      if (Utilities::MPI::sum(n_changed, comm) == 0 || enriched_its >= 200)
+        break;
+    }
+    enriched_solves = Utilities::MPI::sum(enriched_solves, comm);
+  }
+
+
+  // The estimators of the current solution: residual eta_K^2, the DWR
+  // contributions eta_K (qoi=), the marking indicator `ind`; a line of
+  // estimators-<tag>.csv per cycle (global values, effectivities against
+  // the exact errors when known), est-<tag>-cycle<k>.csv with est_out=1
+  template <int dx>
+  void Problem<dx>::goal_estimate(const unsigned int cycle, const double I_err, const double I_norm)
+  {
+    AssertThrow(local_problems_ok(), ExcMessage("estimator=residual|dwr, hp_rule=enrich* need non-graded media, "
+                                                "sigma_s = 0, no reflecting walls / interfaces, coarse=none"));
+    const int32_t N = forest->n_local();
+    for (const uint8_t c : dcode)
+      ensure_fe(c + 17);
+    for (const uint8_t c : gcode)
+      ensure_fe(c + 17);
+    for (const uint8_t c : dcode)
+    {
+      if (c / 16u < prm.px_max)
+        ensure_fe(c + 16);
+      if (c % 16u < prm.ps_max)
+        ensure_fe(c + 1);
+    }
+    const bool goal = qoi.type > 0;
+    if (goal)
+    {
+      solve_adjoint();
+      if (prm.dwr_adjoint == "global")
+        enriched_adjoint();
+    }
+    TimerOutput::Scope t(timer, "goal: estimators");
+    solution.update_ghost_values();
+    if (goal)
+      adjoint.update_ghost_values();
+    const Field         U = field(solution), Z = field(adjoint);
+    const SiblingFn     none = [](int) -> const double * { return nullptr; };
+    std::vector<double> A, zt;
+    std::vector<int>    pv;
+    eta_res2.assign(N, 0.0);
+    eta_dwr.assign(N, 0.0);
+    double defect = 0;
+    for (int32_t i = 0; i < N; ++i)
+    {
+      const CellD &    K  = forest->local_cell(i);
+      const ElementFE &Ep = *fes[dcode[i] + 17];
+      const double *   zp = nullptr;
+      if (goal && prm.dwr_adjoint == "global")
+        zp = enriched.begin() + elayout.local_start[i];
+      else if (goal)
+      {
+        A.resize(size_t(Ep.n) * Ep.n);
+        zt.resize(Ep.n);
+        pv.resize(Ep.n);
+        local_problem(i, K, Ep, true, &Z, none, A.data(), zt.data());
+        lu_factor(A.data(), pv.data(), Ep.n);
+        lu_solve_T(A.data(), pv.data(), Ep.n, zt.data());
+        zp = zt.data();
+      }
+      double res2, jump2, r_zt, r_zh;
+      element_residual(i, U, Ep, zp, goal ? Z.coefs(false, i) : nullptr, res2, jump2, r_zt, r_zh);
+      double        xc[dx];
+      Point<dx>     x;
+      Tensor<2, dx> J;
+      for (int d = 0; d < dx; ++d)
+        xc[d] = 0.5;
+      map(geo(K), xc, x, J);
+      const double h = std::pow(std::abs(determinant(J)), 1.0 / dx);
+      eta_res2[i]    = h * h * res2 + h * jump2;
+      eta_dwr[i]     = r_zt - r_zh;
+      defect += r_zh;
+    }
+    // mode=linear: the exact solution lies in every local space, so the
+    // residual vanishes and the element problems reproduce u_h; with uniform
+    // degrees (the rules of assemble()) the element adjoint problem at the
+    // current degrees reproduces z_h
+    const bool exact_case = data.test_case == ProblemData<dx>::Case::linear;
+    const bool uniform    = exact_case && uniform_degrees();
+    double     pred_max = 0, zloc_max = 0, unorm = 0;
+    if (exact_case)
+      for (int32_t i = 0; i < N; ++i)
+      {
+        unorm += modal[i].total;
+        if (prm.hp_rule != "modal")
+        {
+          std::array<double, 3> du, dz;
+          predict(i, U, nullptr, du, dz);
+          for (int o = 0; o < 3; ++o)
+            pred_max = std::max(pred_max, du[o] / std::max(modal[i].total, 1e-300));
+        }
+        if (goal && uniform)
+        {
+          const ElementFE &E = efe(i);
+          A.resize(size_t(E.n) * E.n);
+          zt.resize(E.n);
+          pv.resize(E.n);
+          local_problem(i, forest->local_cell(i), E, true, &Z, none, A.data(), zt.data());
+          lu_factor(A.data(), pv.data(), E.n);
+          lu_solve_T(A.data(), pv.data(), E.n, zt.data());
+          const double *zh = Z.coefs(false, i);
+          for (unsigned int r = 0; r < E.n; ++r)
+            zloc_max = std::max(zloc_max, std::abs(zt[r] - zh[r]));
+        }
+      }
+    solution.zero_out_ghost_values();
+    if (goal)
+      adjoint.zero_out_ghost_values();
+    if (prm.estimator == "residual")
+      ind = eta_res2;
+    else if (prm.estimator == "dwr")
+    {
+      ind.resize(N);
+      for (int32_t i = 0; i < N; ++i)
+        ind[i] = std::abs(eta_dwr[i]);
+    }
+    double s[5] = {0, 0, 0, 0, defect};
+    for (int32_t i = 0; i < N; ++i)
+    {
+      s[0] += eta2.size() == size_t(N) ? eta2[i] : 0.0;
+      s[1] += eta_res2[i];
+      s[2] += eta_dwr[i];
+      s[3] += std::abs(eta_dwr[i]);
+    }
+    MPI_Allreduce(MPI_IN_PLACE, s, 5, MPI_DOUBLE, MPI_SUM, comm);
+    dwr_defect             = s[4];
+    if (exact_case)
+    {
+      unorm    = std::sqrt(Utilities::MPI::sum(unorm, comm));
+      pred_max = Utilities::MPI::max(pred_max, comm);
+      zloc_max = Utilities::MPI::max(zloc_max, comm) / std::max(adjoint.linfty_norm(), 1e-300);
+      const double r1 = std::sqrt(s[1]) / unorm, r2 = goal ? s[3] / std::abs(J_h) : 0.0;
+      pcout << "      check (exact solution): residual eta / ||u_h|| " << std::scientific << std::setprecision(2) << r1
+            << ", sum |eta_K| / |J| " << r2 << ", duality " << (goal ? dwr_check : 0.0)
+            << ", element problems: max ||u_o - u_0||^2 / ||u_0||^2 " << pred_max
+            << ", max |z_0 - z_h| / max |z_h| " << zloc_max << std::defaultfloat << std::endl;
+      AssertThrow(r1 < 1e-10 && r2 < 1e-10 && (!goal || dwr_check < 1e-10) && pred_max < 1e-20 && zloc_max < 1e-10,
+                  ExcMessage("estimators: the exact solution is not reproduced"));
+    }
+    const double eta_jump = std::sqrt(s[0]), eta_res = std::sqrt(s[1]), J_err = J_exact - J_h;
+    pcout << "      estimators: jump " << std::scientific << std::setprecision(3) << eta_jump << ", residual "
+          << eta_res;
+    if (I_norm > 0)
+      pcout << " (/ ||I - I_h|| = " << std::defaultfloat << std::setprecision(3) << eta_jump / I_err << ", "
+            << eta_res / I_err << ")";
+    if (goal)
+      pcout << std::scientific << std::setprecision(4) << "; J_h = " << J_h << ", J - J_h = " << J_err
+            << ", DWR r(u_h)(z~) " << s[2] + dwr_defect << " (effectivity " << std::defaultfloat
+            << std::setprecision(3) << (s[2] + dwr_defect) / J_err << "; without the defect " << s[2] / J_err
+            << "), sum |eta_K| " << std::scientific << s[3] << ", orthogonality defect r(u_h)(z_h) "
+            << std::setprecision(2) << dwr_defect << ", duality " << dwr_check << std::defaultfloat
+            << ", adjoint its " << adjoint_its;
+    if (goal && prm.dwr_adjoint == "global")
+      pcout << ", enriched sweeps " << enriched_its << " (" << enriched_solves << " element solves)";
+    pcout << std::endl;
+    if (rank == 0)
+    {
+      std::ofstream out(prm.output + "/estimators-" + tag + ".csv", cycle == 0 ? std::ios::out : std::ios::app);
+      if (cycle == 0)
+        out << "cycle,elements,dofs,I_err,I_norm,eta_jump,eta_res,J_exact,J_h,eta_dwr,eta_dwr_abs,defect,duality,"
+               "adjoint_its,enriched_its,enriched_solves\n";
+      out << cycle << ',' << forest->n_global() << ',' << layout.n_global << std::setprecision(12) << ',' << I_err
+          << ',' << I_norm << ',' << eta_jump << ',' << eta_res << ',' << J_exact << ',' << J_h << ',' << s[2] << ','
+          << s[3] << ',' << dwr_defect << ',' << dwr_check << ',' << adjoint_its << ',' << enriched_its << ','
+          << enriched_solves << '\n';
+    }
+    if (prm.est_out)
+      est_output(cycle);
+  }
+
+
+  // est_out=1: one row per element (gathered to rank 0): centre, angular
+  // centre and size, level, degrees, the indicators (eta^2 of the jumps, its
+  // spatial part, residual eta^2, signed DWR eta) and the true local error
+  // ||I - u_h||^2_K (searchlight / source: exact intensity at m^D Gauss
+  // points, m = max(px, ps) + 3); <output>/est-<tag>-cycle<k>.csv
+  template <int dx>
+  void Problem<dx>::est_output(const unsigned int cycle) const
+  {
+    constexpr int       nf    = 14;
+    const bool          exact = (data.test_case == ProblemData<dx>::Case::searchlight ||
+                        data.test_case == ProblemData<dx>::Case::source) &&
+                       data.has_exact_solution();
+    std::vector<double> rows;
+    rows.reserve(size_t(forest->n_local()) * nf);
+    for (int32_t i = 0; i < forest->n_local(); ++i)
+    {
+      const CellD &      c  = forest->local_cell(i);
+      const Geo          g  = geo(c);
+      const AngularData &AD = ang[ang_of[i]];
+      const ElementFE &  E  = efe(i);
+      const double       hphi = AD.hi[0] - AD.lo[0], hmu = AD.hi[1] - AD.lo[1];
+      double             err = 0;
+      if (exact)
+      {
+        const unsigned int m = std::max(E.px, E.ps) + 3;
+        const QGauss<1> &  gq = gauss1[m];
+        unsigned int       np = 1;
+        for (int d = 0; d < D; ++d)
+          np *= m;
+        for (unsigned int q = 0; q < np; ++q)
+        {
+          double       xi[D], w = 1;
+          unsigned int r = q;
+          for (int d = 0; d < D; ++d)
+          {
+            xi[d] = gq.point(r % m)[0];
+            w *= gq.weight(r % m);
+            r /= m;
+          }
+          Point<dx>     x;
+          Tensor<2, dx> J;
+          map(g, xi, x, J);
+          const double e = data.exact_intensity(x, AD.lo[0] + xi[dx] * hphi, AD.lo[1] + xi[dx + 1] * hmu) -
+                           E.fe.value(ldofs(solution, i), xi);
+          err += w * determinant(J) * hphi * hmu * e * e;
+        }
+      }
+      double        xc[dx];
+      Point<dx>     x;
+      Tensor<2, dx> J;
+      for (int d = 0; d < dx; ++d)
+        xc[d] = 0.5;
+      map(g, xc, x, J);
+      const double v[nf] = {x[0],
+                            x[1],
+                            0.5 * (AD.lo[0] + AD.hi[0]),
+                            0.5 * (AD.lo[1] + AD.hi[1]),
+                            hphi,
+                            std::pow(std::abs(determinant(J)), 1.0 / dx),
+                            double(c.level),
+                            double(E.px),
+                            double(E.ps),
+                            eta2[i],
+                            eta2_space[i],
+                            eta_res2[i],
+                            eta_dwr[i],
+                            err};
+      rows.insert(rows.end(), v, v + nf);
+    }
+    const unsigned int P   = Utilities::MPI::n_mpi_processes(comm);
+    int                cnt = rows.size();
+    std::vector<int>   counts(P), displs(P, 0);
+    MPI_Gather(&cnt, 1, MPI_INT, counts.data(), 1, MPI_INT, 0, comm);
+    std::vector<double> all;
+    if (rank == 0)
+    {
+      for (unsigned int r = 1; r < P; ++r)
+        displs[r] = displs[r - 1] + counts[r - 1];
+      all.resize(size_t(displs.back()) + counts.back());
+    }
+    MPI_Gatherv(rows.data(), cnt, MPI_DOUBLE, all.data(), counts.data(), displs.data(), MPI_DOUBLE, 0, comm);
+    if (rank != 0)
+      return;
+    std::ofstream out(prm.output + "/est-" + tag + "-cycle" + std::to_string(cycle) + ".csv");
+    out << "x,y,phi,mu,hphi,hx,level,px,ps,eta_jump2,eta_jump2_x,eta_res2,eta_dwr,err2\n" << std::setprecision(6);
+    for (size_t k = 0; k < all.size(); k += nf)
+    {
+      for (int j = 0; j < nf; ++j)
+        out << (j ? "," : "") << all[k + j];
+      out << '\n';
+    }
+  }
+
+
+  // Enrichment prediction on element i: the element problem (upwind data
+  // from u_h, downwind data from z_h) at the current degrees (u_0, z_0), with
+  // px + 1, with ps + 1 and on the 2^D children (a mini sweep over the
+  // spatial children of each angular child in flow order, the adjoint in
+  // reverse order; without angular advection the angular children do not
+  // couple). du[o] = ||u_o -
+  // u_0||^2_{K x S}, dz[o] the same for the adjoint (Z != nullptr); -1 where
+  // the option is not allowed (px_max, ps_max, max_level).
+  template <int dx>
+  void Problem<dx>::predict(const int32_t i, const Field &U, const Field *Z, std::array<double, 3> &du,
+                            std::array<double, 3> &dz) const
+  {
+    const CellD &     K  = forest->local_cell(i);
+    const ElementFE & E  = efe(i);
+    const unsigned    n  = E.n;
+    const SiblingFn   none = [](int) -> const double * { return nullptr; };
+    du.fill(-1.0);
+    dz.fill(-1.0);
+    std::vector<double> A(size_t(n) * n), u0(n), z0(n);
+    std::vector<int>    pv(n);
+    local_problem(i, K, E, false, &U, none, A.data(), u0.data());
+    lu_factor(A.data(), pv.data(), n);
+    lu_solve(A.data(), pv.data(), n, u0.data());
+    if (Z)
+    {
+      local_problem(i, K, E, true, Z, none, nullptr, z0.data());
+      lu_solve_T(A.data(), pv.data(), n, z0.data());
+    }
+    // \int_c (v_a - v_0)^2 for v_a on the cell c (basis Ea), v_0 on K (basis E)
+    const auto diff2 = [&](const CellD &c, const ElementFE &Ea, const double *va, const double *v0) {
+      const Geo             g = geo(c);
+      std::array<double, 2> alo, ahi;
+      ps.angular_box(c, alo, ahi);
+      const double          meas_s = (ahi[0] - alo[0]) * (ahi[1] - alo[1]);
+      const double          tK     = double(c.length()) / K.length();
+      std::array<double, D> oK;
+      for (int d = 0; d < D; ++d)
+        oK[d] = double(c.x[d] - K.x[d]) / K.length();
+      const unsigned int mx = std::max(Ea.px, E.px) + 1, ms = std::max(Ea.ps, E.ps) + 1;
+      unsigned int       np = 1;
+      for (int d = 0; d < D; ++d)
+        np *= d < dx ? mx : ms;
+      double sum = 0;
+      for (unsigned int q = 0; q < np; ++q)
+      {
+        double       xi[D], xk[D], w = 1;
+        unsigned int r = q;
+        for (int d = 0; d < D; ++d)
+        {
+          const QGauss<1> &gq = gauss1[d < dx ? mx : ms];
+          xi[d]               = gq.point(r % gq.size())[0];
+          w *= gq.weight(r % gq.size());
+          r /= gq.size();
+          xk[d] = oK[d] + tK * xi[d];
+        }
+        Point<dx>     x;
+        Tensor<2, dx> J;
+        map(g, xi, x, J);
+        const double e = Ea.fe.value(va, xi) - E.fe.value(v0, xk);
+        sum += w * determinant(J) * meas_s * e * e;
+      }
+      return sum;
+    };
+    // p options
+    for (int o = 0; o < 2; ++o)
+    {
+      if ((o == 0 && E.px >= prm.px_max) || (o == 1 && E.ps >= prm.ps_max))
+        continue;
+      const ElementFE &Eo = *fes[dcode[i] + (o == 0 ? 16 : 1)];
+      std::vector<double> Ao(size_t(Eo.n) * Eo.n), uo(Eo.n), zo(Eo.n);
+      std::vector<int>    po(Eo.n);
+      local_problem(i, K, Eo, false, &U, none, Ao.data(), uo.data());
+      lu_factor(Ao.data(), po.data(), Eo.n);
+      lu_solve(Ao.data(), po.data(), Eo.n, uo.data());
+      du[o] = diff2(K, Eo, uo.data(), u0.data());
+      if (Z)
+      {
+        local_problem(i, K, Eo, true, Z, none, nullptr, zo.data());
+        lu_solve_T(Ao.data(), po.data(), Eo.n, zo.data());
+        dz[o] = diff2(K, Eo, zo.data(), z0.data());
+      }
+    }
+    // h option: the children, mini sweeps per angular child
+    if (K.level >= int(prm.max_level))
+      return;
+    constexpr int                    nc = 1 << D, ncx = 1 << dx;
+    std::vector<std::vector<double>> Ac(nc), uc(nc), zc(nc);
+    std::vector<std::vector<int>>    pc(nc);
+    const SiblingFn                  sib_u = [&](const int k) -> const double * { return uc[k].data(); };
+    const SiblingFn                  sib_z = [&](const int k) -> const double * { return zc[k].data(); };
+    du[2]                                  = 0;
+    dz[2]                                  = Z ? 0.0 : -1.0;
+    // axis-parallel K: ordering the spatial children by s . (their centre)
+    // for the mean direction s of an angular child is an upwind order;
+    // otherwise Gauss-Seidel passes until the children no longer change
+    bool affine;
+    {
+      Point<dx> corners[1 << dx], lo, hi;
+      for (int v = 0; v < (1 << dx); ++v)
+      {
+        double xr[dx];
+        for (int d = 0; d < dx; ++d)
+          xr[d] = (v >> d) & 1;
+        Tensor<2, dx> J;
+        map(geo(K), xr, corners[v], J);
+      }
+      affine = SpaceAngle::axis_parallel_box(corners, lo, hi);
+    }
+    const auto change = [](const std::vector<double> &a, const std::vector<double> &c) {
+      double d = 0, m = 0;
+      for (size_t r = 0; r < a.size(); ++r)
+      {
+        d = std::max(d, std::abs(a[r] - c[r]));
+        m = std::max(m, std::abs(c[r]));
+      }
+      return d > 1e-13 * m;
+    };
+    std::vector<double> prev(n);
+    for (int a = 0; a < (1 << ds); ++a)
+    {
+      std::array<double, 2> alo, ahi;
+      ps.angular_box(K.child(a << dx), alo, ahi);
+      const Tensor<1, dx> s = ProblemData<dx>::direction(0.5 * (alo[0] + ahi[0]), 0.5 * (alo[1] + ahi[1]));
+      std::array<int, ncx>    sorder;
+      std::array<double, ncx> key;
+      for (int bx = 0; bx < ncx; ++bx)
+      {
+        double        xc[dx];
+        Point<dx>     x;
+        Tensor<2, dx> J;
+        for (int d = 0; d < dx; ++d)
+          xc[d] = 0.5;
+        map(geo(K.child(bx | (a << dx))), xc, x, J);
+        key[bx]    = s * x;
+        sorder[bx] = bx;
+      }
+      std::stable_sort(sorder.begin(), sorder.end(), [&](const int x1, const int x2) { return key[x1] < key[x2]; });
+      for (int bx = 0; bx < ncx; ++bx)
+      {
+        const int k = bx | (a << dx);
+        Ac[k].resize(size_t(n) * n);
+        pc[k].resize(n);
+        uc[k].assign(n, 0.0);
+        if (Z)
+          zc[k].assign(n, 0.0);
+      }
+      for (int pass = 0; pass < 20; ++pass)
+      {
+        bool moved = false;
+        for (const int bx : sorder)
+        {
+          const int k = bx | (a << dx);
+          prev        = uc[k];
+          local_problem(i, K.child(k), E, false, &U, sib_u, pass == 0 ? Ac[k].data() : nullptr, uc[k].data());
+          if (pass == 0)
+            lu_factor(Ac[k].data(), pc[k].data(), n);
+          lu_solve(Ac[k].data(), pc[k].data(), n, uc[k].data());
+          moved = moved || change(prev, uc[k]);
+        }
+        if (affine || !moved)
+          break;
+      }
+      if (Z)
+        for (int pass = 0; pass < 20; ++pass)
+        {
+          bool moved = false;
+          for (int m = ncx - 1; m >= 0; --m)
+          {
+            const int k = sorder[m] | (a << dx);
+            prev        = zc[k];
+            local_problem(i, K.child(k), E, true, Z, sib_z, nullptr, zc[k].data());
+            lu_solve_T(Ac[k].data(), pc[k].data(), n, zc[k].data());
+            moved = moved || change(prev, zc[k]);
+          }
+          if (affine || !moved)
+            break;
+        }
+      for (int bx = 0; bx < ncx; ++bx)
+      {
+        const int k = bx | (a << dx);
+        du[2] += diff2(K.child(k), E, uc[k].data(), u0.data());
+        if (Z)
+          dz[2] += diff2(K.child(k), E, zc[k].data(), z0.data());
+      }
+    }
+  }
+
+
   // eta^2 = sum over all faces (spatial and angular) of h/2 \int [u]^2
   template <int dx>
   void Problem<dx>::estimate()
@@ -4018,46 +5498,52 @@ namespace PhaseSpaceRTE
     {
       // threshold: about growth x N / (2^D - 1) elements are refined
       const double target_n = std::max(1.0, prm.growth * forest->n_global() / ((1 << D) - 1.0));
-      double       lo = std::numeric_limits<double>::max(), hi = 0;
-      for (const double e : eta2)
-        if (e > 0)
+      const auto   find_threshold = [&](const std::vector<double> &v) {
+        double lo = std::numeric_limits<double>::max(), hi = 0;
+        for (const double e : v)
+          if (e > 0)
+          {
+            lo = std::min(lo, e);
+            hi = std::max(hi, e);
+          }
+        lo = Utilities::MPI::min(lo, comm);
+        hi = Utilities::MPI::max(hi, comm);
+        const bool any_positive = hi > 0;
+        if (hi <= 0)
+          lo = hi = 1; // nothing to refine
+        double a = std::log(lo), b = std::log(hi) + 1e-12;
+        for (int it = 0; it < 60; ++it)
         {
-          lo = std::min(lo, e);
-          hi = std::max(hi, e);
+          const double m     = 0.5 * (a + b);
+          double       count = 0;
+          for (const double e : v)
+            count += e > 0 && std::log(e) >= m;
+          count = Utilities::MPI::sum(count, comm);
+          (count > target_n ? a : b) = m;
         }
-      lo = Utilities::MPI::min(lo, comm);
-      hi = Utilities::MPI::max(hi, comm);
-      const bool any_positive = hi > 0;
-      if (hi <= 0)
-        lo = hi = 1; // nothing to refine
-      double a = std::log(lo), b = std::log(hi) + 1e-12;
-      for (int it = 0; it < 60; ++it)
-      {
-        const double m     = 0.5 * (a + b);
-        double       count = 0;
-        for (const double e : eta2)
-          count += e > 0 && std::log(e) >= m;
-        count = Utilities::MPI::sum(count, comm);
-        (count > target_n ? a : b) = m;
-      }
-      double threshold = std::exp(b);
-      // more than target elements tie at the maximum up to round-off (symmetric problems),
-      // which the bisection on log(eta2) cannot resolve: it then ends above all of them and
-      // would refine nothing, so refine all ties instead (same 1e-12 margin as for b)
-      double n_marked = 0;
-      for (const double e : eta2)
-        n_marked += e > 0 && e >= threshold;
-      if (Utilities::MPI::sum(n_marked, comm) == 0 && any_positive)
-        threshold = std::exp(a - 1e-12);
+        double threshold = std::exp(b);
+        // more than target elements tie at the maximum up to round-off (symmetric problems),
+        // which the bisection on log(eta2) cannot resolve: it then ends above all of them and
+        // would refine nothing, so refine all ties instead (same 1e-12 margin as for b)
+        double n_marked = 0;
+        for (const double e : v)
+          n_marked += e > 0 && e >= threshold;
+        if (Utilities::MPI::sum(n_marked, comm) == 0 && any_positive)
+          threshold = std::exp(a - 1e-12);
+        return threshold;
+      };
+      // marking indicator: eta^2 of the jumps, or the residual / DWR indicator
+      const std::vector<double> &mark      = prm.estimator == "jump" ? eta2 : ind;
+      const double               threshold = find_threshold(mark);
       for (int32_t i = 0; i < N; ++i)
       {
         const int level = forest->local_cell(i).level;
-        if (eta2[i] >= threshold && eta2[i] > 0 && level < int(prm.max_level))
+        if (mark[i] >= threshold && mark[i] > 0 && level < int(prm.max_level))
           flags[i] = 1;
-        else if (eta2[i] < prm.coarsen * threshold && level > int(prm.level))
+        else if (mark[i] < prm.coarsen * threshold && level > int(prm.level))
           flags[i] = -1;
       }
-      // hp: a marked element is refined in the direction d (x or s) whose
+      // hp_rule=modal: a marked element is refined in the direction d (x or s) whose
       // estimated error dominates (hp_split=jump: the spatial / angular face
       // parts of eta^2; modal: the energies of the top Legendre modes, with
       // ps = 0 the face parts). The degree in that direction is raised if the
@@ -4073,10 +5559,12 @@ namespace PhaseSpaceRTE
       // there); the removed energy is about the error added. Example: the
       // angular modes near the box source, where isotropic refinement driven
       // by the spatial error over-resolves the angle (split_out: the angular
-      // approximation error there is a few % of the spatial one).
-      if (prm.hp)
+      // approximation error there is a few % of the spatial one). Marked by
+      // another indicator, the eta^2 threshold is the one of jump marking.
+      if (prm.hp && prm.hp_rule == "modal")
       {
-        int64_t count[5] = {0, 0, 0, 0, 0}; // h, px+, ps+, px-, ps-
+        const double ethr     = &mark == &eta2 ? threshold : find_threshold(eta2);
+        int64_t      count[5] = {0, 0, 0, 0, 0}; // h, px+, ps+, px-, ps-
         for (int32_t i = 0; i < N; ++i)
         {
           const ElementFE & E    = efe(i);
@@ -4085,7 +5573,7 @@ namespace PhaseSpaceRTE
           const double      ex   = jump ? eta2_space[i] : m.top_x;
           const double      es   = jump ? eta2[i] - eta2_space[i] : m.top_s;
           unsigned int      px = E.px, ps = E.ps;
-          const bool        marked = eta2[i] >= threshold && eta2[i] > 0;
+          const bool        marked = mark[i] >= threshold && mark[i] > 0;
           if (marked)
           {
             const double jx = eta2_space[i], js = eta2[i] - eta2_space[i];
@@ -4115,7 +5603,7 @@ namespace PhaseSpaceRTE
             // not right after raising it (that would oscillate)
             const double g = prm.hp_coarsen;
             const auto   negligible = [&](const double top) {
-              return (top < g * eta2[i] && top < g * threshold) || top < g * g * threshold;
+              return (top < g * eta2[i] && top < g * ethr) || top < g * g * ethr;
             };
             if (ps > prm.ps_min && ps > 0 && !(raised[i] & 2) && negligible(m.top_s))
             {
@@ -4134,6 +5622,120 @@ namespace PhaseSpaceRTE
         MPI_Allreduce(MPI_IN_PLACE, count, 5, MPI_INT64_T, MPI_SUM, comm);
         pcout << "      hp: " << count[0] << " h-refined, " << count[1] << " px+1, " << count[2] << " ps+1, "
               << count[3] << " px-1, " << count[4] << " ps-1" << std::endl;
+      }
+      // hp_rule=enrich: a marked element takes the option o (px + 1, ps + 1,
+      // h) of the largest predicted error reduction per added dof (predict():
+      // element problems with the upwind data of u_h fixed), gain_o =
+      // ||u_o - u_0||^2 / dn_o; enrich-goal: sqrt(||u_o - u_0||^2 ||z_o -
+      // z_0||^2) / dn_o with the adjoint z of the quantity of interest. An
+      // unmarked element lowers a degree d whose top modes cost less per
+      // removed dof than hp_coarsen x the 20% quantile of the gains chosen:
+      // top_d(u_h) / dn_d, enrich-goal sqrt(top_d(u_h) top_d(z_h)) / dn_d.
+      else if (prm.hp)
+      {
+        AssertThrow(local_problems_ok(), ExcMessage("hp_rule=enrich needs non-graded media, sigma_s = 0, "
+                                                    "no reflecting walls / interfaces"));
+        const bool goal = prm.hp_rule == "enrich-goal";
+        AssertThrow(!goal || qoi.type > 0, ExcMessage("hp_rule=enrich-goal needs qoi=..."));
+        for (const uint8_t c : dcode)
+        {
+          if (c / 16u < prm.px_max)
+            ensure_fe(c + 16);
+          if (c % 16u < prm.ps_max)
+            ensure_fe(c + 1);
+        }
+        TimerOutput::Scope tp(timer, "refine: enrichment prediction");
+        solution.update_ghost_values();
+        if (goal)
+          adjoint.update_ghost_values();
+        const Field U = field(solution), Z = field(adjoint);
+        const auto  ndofs = [](const unsigned int px, const unsigned int ps) {
+          return double(Utilities::pow(px + 1, dx) * (ps + 1) * (ps + 1));
+        };
+        std::vector<int8_t> choice(N, -1);
+        std::vector<double> gain(N, 0.0);
+        double              gmin = std::numeric_limits<double>::max();
+        int64_t             count[5] = {0, 0, 0, 0, 0}; // h, px+, ps+, px-, ps-
+        for (int32_t i = 0; i < N; ++i)
+          if (mark[i] >= threshold && mark[i] > 0)
+          {
+            std::array<double, 3> du, dz;
+            predict(i, U, goal ? &Z : nullptr, du, dz);
+            const ElementFE &E  = efe(i);
+            const double     n0 = E.n;
+            const double     dn[3] = {ndofs(E.px + 1, E.ps) - n0, ndofs(E.px, E.ps + 1) - n0, ((1 << D) - 1) * n0};
+            for (int o = 0; o < 3; ++o)
+              if (du[o] >= 0)
+              {
+                const double g = (goal ? std::sqrt(du[o] * std::max(0.0, dz[o])) : du[o]) / dn[o];
+                if (choice[i] < 0 || g > gain[i])
+                {
+                  choice[i] = o;
+                  gain[i]   = g;
+                }
+              }
+          }
+        // the bar for lowering: the 20% quantile of the positive gains chosen
+        // (zero gains: elements marked for angular jumps without transport
+        // between angular cells, u_h = 0 there)
+        {
+          std::vector<double> mine;
+          for (int32_t i = 0; i < N; ++i)
+            if (choice[i] >= 0 && gain[i] > 0)
+              mine.push_back(gain[i]);
+          const std::vector<std::vector<double>> all = Utilities::MPI::all_gather(comm, mine);
+          std::vector<double>                    g;
+          for (const auto &v : all)
+            g.insert(g.end(), v.begin(), v.end());
+          if (!g.empty())
+          {
+            std::nth_element(g.begin(), g.begin() + g.size() / 5, g.end());
+            gmin = g[g.size() / 5];
+          }
+        }
+        for (int32_t i = 0; i < N; ++i)
+        {
+          const ElementFE &E  = efe(i);
+          unsigned int     px = E.px, ps = E.ps;
+          if (choice[i] == 0 || choice[i] == 1)
+          {
+            (choice[i] == 0 ? px : ps) += 1;
+            flags[i] = 0;
+            ++count[choice[i] + 1];
+          }
+          else if (choice[i] == 2)
+            ++count[0];
+          else if (flags[i] == 0 && !(mark[i] >= threshold && mark[i] > 0) &&
+                   gmin < std::numeric_limits<double>::max())
+          {
+            const ModalSplit &m  = modal[i];
+            const ModalSplit  mz = goal ? modal_split(i, Z.coefs(false, i)) : ModalSplit();
+            const auto        cost = [&](const double tu, const double tz, const double removed) {
+              return (goal ? std::sqrt(tu * tz) : tu) / removed;
+            };
+            if (ps > prm.ps_min && ps > 0 && !(raised[i] & 2) &&
+                cost(m.top_s, mz.top_s, E.n - ndofs(px, ps - 1)) < prm.hp_coarsen * gmin)
+            {
+              --ps;
+              ++count[4];
+            }
+            else if (px > 1 && !(raised[i] & 1) &&
+                     cost(m.top_x, mz.top_x, E.n - ndofs(px - 1, ps)) < prm.hp_coarsen * gmin)
+            {
+              --px;
+              ++count[3];
+            }
+          }
+          target[i] = degree_code(px, ps);
+          raised[i] = (px > E.px ? 1 : 0) | (ps > E.ps ? 2 : 0);
+        }
+        solution.zero_out_ghost_values();
+        if (goal)
+          adjoint.zero_out_ghost_values();
+        MPI_Allreduce(MPI_IN_PLACE, count, 5, MPI_INT64_T, MPI_SUM, comm);
+        pcout << "      hp (" << prm.hp_rule << "): " << count[0] << " h-refined, " << count[1] << " px+1, "
+              << count[2] << " ps+1, " << count[3] << " px-1, " << count[4] << " ps-1; lowering bar "
+              << std::setprecision(3) << prm.hp_coarsen * gmin << std::endl;
       }
     }
     t.stop();
@@ -4805,7 +6407,10 @@ namespace PhaseSpaceRTE
   template <int dx>
   void Problem<dx>::indicator_grid(const unsigned int cycle) const
   {
-    SpaceAngle::GridRaster grid(256, {"eta_x", "eta_ang_jump", "n_ang", "h"});
+    // with goal_estimate(): also the residual eta^2 and |DWR eta| densities
+    const bool             extra = eta_res2.size() == size_t(forest->n_local());
+    SpaceAngle::GridRaster grid(256, extra ? std::vector<std::string>{"eta_x", "eta_ang_jump", "n_ang", "h", "eta_res", "eta_dwr"} :
+                                             std::vector<std::string>{"eta_x", "eta_ang_jump", "n_ang", "h"});
     const unsigned int     ng = grid.n;
     std::fill(grid.fields[3].begin(), grid.fields[3].end(), 1.0);
     for (int32_t i = 0; i < forest->n_local(); ++i)
@@ -4821,13 +6426,18 @@ namespace PhaseSpaceRTE
       const double lo[2] = {a[0], a[1]}, hi[2] = {b[0], b[1]};
       grid.add_density(0, lo, hi, eta2_space[i]);
       grid.add_density(1, lo, hi, eta2[i] - eta2_space[i]);
+      if (extra)
+      {
+        grid.add_density(4, lo, hi, eta_res2[i]);
+        grid.add_density(5, lo, hi, std::abs(eta_dwr[i]));
+      }
       grid.for_points_in_box(lo, hi, [&](const int p, const int q, double, double) {
         grid.fields[2][q * ng + p] += 1.0;
         grid.fields[3][q * ng + p] = std::min(grid.fields[3][q * ng + p], hi[0] - lo[0]);
       });
     }
-    for (unsigned int f = 0; f < 4; ++f)
-      MPI_Allreduce(MPI_IN_PLACE, grid.fields[f].data(), ng * ng, MPI_DOUBLE, f < 3 ? MPI_SUM : MPI_MIN, comm);
+    for (unsigned int f = 0; f < grid.fields.size(); ++f)
+      MPI_Allreduce(MPI_IN_PLACE, grid.fields[f].data(), ng * ng, MPI_DOUBLE, f == 3 ? MPI_MIN : MPI_SUM, comm);
     if (rank == 0)
       grid.write(prm.output + "/indicator_grid-" + tag + "-cycle" + std::to_string(cycle) + ".csv");
   }
@@ -5089,6 +6699,18 @@ namespace PhaseSpaceRTE
              (prm.hp_split == "modal" ? "-modal" : "");
     if (prm.degrees == "random")
       tag += "-random";
+    if (prm.hp && prm.hp_rule != "modal")
+      tag += "-" + prm.hp_rule;
+    if (prm.estimator != "jump")
+      tag += "-" + prm.estimator;
+    if (!prm.qoi.empty())
+    {
+      std::string q = prm.qoi;
+      std::replace(q.begin(), q.end(), ':', '_');
+      tag += "-q" + q;
+    }
+    if (prm.dwr_adjoint != "local")
+      tag += "-z" + prm.dwr_adjoint;
     if (!prm.walls.empty())
     {
       std::string w = prm.walls;
@@ -5122,9 +6744,19 @@ namespace PhaseSpaceRTE
       table << "cycle,elements,dofs,max_level,gmres,phi_err_rel,I_err_rel,max_err,time,phi_err_fine" << std::endl;
 
     setup();
+    setup_qoi();
     Timer clock;
+    double prev_dofs = 0; // dofs of the previous cycle (max_dofs)
     for (unsigned int cycle = 0; cycle < prm.cycles; ++cycle)
     {
+      // max_dofs: stop before a refinement that would exceed it at the growth of the last one
+      if (cycle > 0 && prm.max_dofs > 0 &&
+          std::max<double>(layout.n_global, double(layout.n_global) * layout.n_global / prev_dofs) > prm.max_dofs)
+      {
+        pcout << "      stop: the next cycle would exceed max_dofs = " << prm.max_dofs << std::endl;
+        break;
+      }
+      prev_dofs = std::max<double>(1.0, layout.n_global);
       if (cycle > 0)
         refine(cycle);
       assemble();
@@ -5155,8 +6787,11 @@ namespace PhaseSpaceRTE
         ray_effect_output(cycle);
       if (data.test_case == ProblemData<dx>::Case::source || prm.hp || prm.degrees != "uniform")
         hp_stats(cycle);
-      if (cycle + 1 < prm.cycles || prm.split_out)
+      const bool goal_mode = prm.estimator != "jump" || qoi.type > 0 || prm.est_out;
+      if (cycle + 1 < prm.cycles || prm.split_out || goal_mode)
         estimate();
+      if (goal_mode)
+        goal_estimate(cycle, ie, in);
       if (prm.split_out)
         split_output(cycle);
       if (cycle + 1 < prm.cycles && dx == 2 && data.test_case == ProblemData<dx>::Case::source)
@@ -5204,6 +6839,18 @@ namespace PhaseSpaceRTE
     prm.hp_smooth  = std::stod(arg["hp_smooth"]);
     prm.hp_coarsen = std::stod(arg["hp_coarsen"]);
     prm.split_out  = arg["split_out"] == "1";
+    prm.estimator   = arg["estimator"];
+    prm.qoi         = arg["qoi"];
+    prm.dwr_adjoint = arg["dwr_adjoint"];
+    prm.hp_rule     = arg["hp_rule"];
+    prm.est_out     = arg["est_out"] == "1";
+    prm.max_dofs    = std::stod(arg["max_dofs"]);
+    AssertThrow(prm.estimator == "jump" || prm.estimator == "residual" || prm.estimator == "dwr",
+                ExcMessage("estimator=jump|residual|dwr"));
+    AssertThrow(prm.estimator != "dwr" || !prm.qoi.empty(), ExcMessage("estimator=dwr needs qoi=..."));
+    AssertThrow(prm.dwr_adjoint == "local" || prm.dwr_adjoint == "global", ExcMessage("dwr_adjoint=local|global"));
+    AssertThrow(prm.hp_rule == "modal" || prm.hp_rule == "enrich" || prm.hp_rule == "enrich-goal",
+                ExcMessage("hp_rule=modal|enrich|enrich-goal"));
     AssertThrow(prm.coarse == "none" || prm.coarse == "mirror", ExcMessage("unknown coarse space " + prm.coarse));
     AssertThrow(prm.px >= 1 && prm.px <= 8 && prm.ps <= 7, ExcMessage("degrees: 1 <= px <= 8, 0 <= ps <= 7"));
     AssertThrow(prm.degrees == "uniform" || prm.degrees == "random", ExcMessage("degrees=uniform|random"));
@@ -5740,7 +7387,9 @@ int main(int argc, char **argv)
       {"coarse_tol", "1e-12"}, {"beta", "1"},       {"src", "0.4375:0.5625"},
       {"px", "1"},        {"ps", "1"},             {"hp", "0"},        {"degrees", "uniform"},
       {"px_max", ""},     {"ps_min", "0"},         {"ps_max", ""},     {"hp_split", "jump"},
-      {"hp_smooth", "0.5"}, {"hp_coarsen", "0.05"}, {"split_out", "0"}};
+      {"hp_smooth", "0.5"}, {"hp_coarsen", "0.05"}, {"split_out", "0"},
+      {"estimator", "jump"}, {"qoi", ""},           {"dwr_adjoint", "local"}, {"hp_rule", "modal"},
+      {"est_out", "0"},   {"max_dofs", "0"}};
     for (int i = 1; i < argc; ++i)
     {
       const std::string a   = argv[i];
@@ -5756,7 +7405,10 @@ int main(int argc, char **argv)
                                      " [coarse_tol=1e-12] [output=runs] [beta=1] [src=0.4375:0.5625]"
                                      " [px=1] [ps=1] (polynomial degrees in space / angle)"
                                      " [hp=0|1] [degrees=uniform|random] [px_max=2] [ps_min=0] [ps_max=2]"
-                                     " [hp_split=jump|modal] [hp_smooth=0.5] [hp_coarsen=0.05] [split_out=0|1]"));
+                                     " [hp_split=jump|modal] [hp_smooth=0.5] [hp_coarsen=0.05] [split_out=0|1]"
+                                     " [estimator=jump|residual|dwr] [qoi=disk:<x0>:<y0>:<r>|ring:<r0>:<w>]"
+                                     " [dwr_adjoint=local|global] [hp_rule=modal|enrich|enrich-goal] [est_out=0|1]"
+                                     " [max_dofs=0] (no refinement that would exceed this many dofs)"));
       arg[a.substr(0, pos)] = a.substr(pos + 1);
     }
     if (arg["dim"] == "3")
