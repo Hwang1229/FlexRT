@@ -1,0 +1,4 @@
+19:01:21 efar: qoi=efar:0.2:0.05
+19:01:56 efar-enrich-goal: qoi=efar:0.2:0.05 hp=1 hp_rule=enrich-goal
+19:02:51 efar-all-h: qoi=efar:0.001:0.001
+19:03:32 efar-all-enrich-goal: qoi=efar:0.001:0.001 hp=1 hp_rule=enrich-goal

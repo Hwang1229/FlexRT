@@ -1,0 +1,62 @@
+2D space x 2D angle on hyperforest<4>: 4 trees (1 spatial x 4 angular), 8 MPI ranks, case solve/source, sigma_s = 0, 1 moments
+cycle   elements        dofs  maxlev  balance  GMRES  lagged  moment-nodes   phi_L2_rel     I_L2_rel  max_nodal_err   time[s]
+quantity of interest efar:0.001:0.001: \int s (phi_r - phi_h) phi dx with phi_r = phi~ (enriched forward solution); exact flux on a 1024^2 grid in 0.268 s
+    0       1024       16384       2        -      1       0            21    3.358e-01    5.940e-01      0.000e+00  0.002529
+  ray effects (circles around the source):  r=0.15: l2 0.512, TV 1.81 (exact 0.103)  r=0.3: l2 0.354, TV 13.1 (exact 0.00739)  r=0.45: l2 0.232, TV 11 (exact 0.00173)
+      estimators: jump 4.739e-03, residual 7.006e-03 (/ ||I - I_h|| = 1.27, 1.88); J_h = -2.7340e-05, J - J_h = 1.9668e-05, DWR r(u_h)(z~) 2.7566e-05 (effectivity 1.4; without the defect 1.4), sum |eta_K| 2.809e-05, orthogonality defect r(u_h)(z_h) -5.35e-08, duality 0.00e+00, adjoint its 1, enriched sweeps 2 (1024 element solves)
+      scalar-flux error \int s (phi - phi_h)^2: 1.7534e-05 (exact), with phi~ 2.7566e-05 (ratio 1.572170); enriched forward: 2 sweeps, 1024 element solves
+    1       1984       31744       3        -      1       0            37    1.694e-01    5.771e-01      0.000e+00    0.1694
+  ray effects (circles around the source):  r=0.15: l2 0.351, TV 3.89 (exact 0.103)  r=0.3: l2 0.314, TV 10.1 (exact 0.00739)  r=0.45: l2 0.227, TV 10.5 (exact 0.00173)
+      estimators: jump 4.751e-03, residual 6.577e-03 (/ ||I - I_h|| = 1.31, 1.82); J_h = -1.1531e-05, J - J_h = 6.9147e-06, DWR r(u_h)(z~) 1.0021e-05 (effectivity 1.45; without the defect 1.45), sum |eta_K| 1.064e-05, orthogonality defect r(u_h)(z_h) -1.10e-09, duality 2.94e-16, adjoint its 6, enriched sweeps 7 (2874 element solves)
+      scalar-flux error \int s (phi - phi_h)^2: 7.1930e-06 (exact), with phi~ 1.0021e-05 (ratio 1.393171); enriched forward: 4 sweeps, 2520 element solves
+    2       3904       62464       3        -      1       0            37    1.437e-01    5.328e-01      0.000e+00    0.4505
+  ray effects (circles around the source):  r=0.15: l2 0.303, TV 8.8 (exact 0.103)  r=0.3: l2 0.128, TV 4 (exact 0.00739)  r=0.45: l2 0.177, TV 8.05 (exact 0.00173)
+      estimators: jump 4.680e-03, residual 5.551e-03 (/ ||I - I_h|| = 1.38, 1.63); J_h = -8.5312e-06, J - J_h = 2.2958e-06, DWR r(u_h)(z~) 2.4002e-06 (effectivity 1.05; without the defect 1.05), sum |eta_K| 3.040e-06, orthogonality defect r(u_h)(z_h) -1.02e-08, duality 0.00e+00, adjoint its 5, enriched sweeps 6 (5128 element solves)
+      scalar-flux error \int s (phi - phi_h)^2: 4.6317e-06 (exact), with phi~ 2.4002e-06 (ratio 0.518211); enriched forward: 4 sweeps, 4617 element solves
+    3       7774      124384       4        -      1       0            85    1.333e-01    4.298e-01      0.000e+00    0.8343
+  ray effects (circles around the source):  r=0.15: l2 0.178, TV 5.49 (exact 0.103)  r=0.3: l2 0.095, TV 6.05 (exact 0.00739)  r=0.45: l2 0.131, TV 7.29 (exact 0.00173)
+      estimators: jump 4.081e-03, residual 3.810e-03 (/ ||I - I_h|| = 1.45, 1.36); J_h = -8.5764e-06, J - J_h = 2.7210e-06, DWR r(u_h)(z~) 3.0035e-06 (effectivity 1.1; without the defect 1.11), sum |eta_K| 3.432e-06, orthogonality defect r(u_h)(z_h) -6.31e-09, duality 0.00e+00, adjoint its 7, enriched sweeps 8 (11033 element solves)
+      scalar-flux error \int s (phi - phi_h)^2: 3.7233e-06 (exact), with phi~ 3.0035e-06 (ratio 0.806691); enriched forward: 7 sweeps, 9865 element solves
+    4      15544      248704       4        -      1       0           117    6.966e-02    3.153e-01      0.000e+00     1.467
+  ray effects (circles around the source):  r=0.15: l2 0.065, TV 2.41 (exact 0.103)  r=0.3: l2 0.0591, TV 3.75 (exact 0.00739)  r=0.45: l2 0.0505, TV 3.91 (exact 0.00173)
+      estimators: jump 3.418e-03, residual 2.738e-03 (/ ||I - I_h|| = 1.7, 1.36); J_h = -3.0128e-06, J - J_h = 6.4758e-07, DWR r(u_h)(z~) 6.2834e-07 (effectivity 0.97; without the defect 0.974), sum |eta_K| 8.134e-07, orthogonality defect r(u_h)(z_h) -2.62e-09, duality 1.41e-16, adjoint its 8, enriched sweeps 9 (21018 element solves)
+      scalar-flux error \int s (phi - phi_h)^2: 1.0774e-06 (exact), with phi~ 6.2834e-07 (ratio 0.583202); enriched forward: 6 sweeps, 19980 element solves
+    5      32194      515104       5        -      1       0           261    6.020e-02    2.526e-01      0.000e+00     2.675
+  ray effects (circles around the source):  r=0.15: l2 0.0396, TV 2.64 (exact 0.103)  r=0.3: l2 0.101, TV 9.3 (exact 0.00739)  r=0.45: l2 0.0429, TV 4.2 (exact 0.00173)
+      estimators: jump 2.908e-03, residual 1.931e-03 (/ ||I - I_h|| = 1.81, 1.2); J_h = 7.6932e-07, J - J_h = 6.5915e-07, DWR r(u_h)(z~) 6.1644e-07 (effectivity 0.935; without the defect 0.933), sum |eta_K| 7.489e-07, orthogonality defect r(u_h)(z_h) 1.18e-09, duality 1.38e-16, adjoint its 8, enriched sweeps 9 (38602 element solves)
+      scalar-flux error \int s (phi - phi_h)^2: 7.7544e-07 (exact), with phi~ 6.1644e-07 (ratio 0.794950); enriched forward: 6 sweeps, 39573 element solves
+    6      67294     1076704       5        -      1       0           293    3.440e-02    2.219e-01      0.000e+00     4.792
+  ray effects (circles around the source):  r=0.15: l2 0.0155, TV 1.02 (exact 0.103)  r=0.3: l2 0.0358, TV 1.9 (exact 0.00739)  r=0.45: l2 0.0267, TV 2.67 (exact 0.00173)
+      estimators: jump 2.683e-03, residual 1.793e-03 (/ ||I - I_h|| = 1.89, 1.26); J_h = 6.2732e-07, J - J_h = 2.3408e-07, DWR r(u_h)(z~) 2.1883e-07 (effectivity 0.935; without the defect 0.932), sum |eta_K| 2.694e-07, orthogonality defect r(u_h)(z_h) 6.19e-10, duality 1.69e-16, adjoint its 8, enriched sweeps 9 (88759 element solves)
+      scalar-flux error \int s (phi - phi_h)^2: 2.6503e-07 (exact), with phi~ 2.1883e-07 (ratio 0.825693); enriched forward: 9 sweeps, 88540 element solves
+    7     141784     2268544       6        -      1       0           477    2.444e-02    1.784e-01      0.000e+00     9.485
+  ray effects (circles around the source):  r=0.15: l2 0.0222, TV 1.32 (exact 0.103)  r=0.3: l2 0.0182, TV 1.72 (exact 0.00739)  r=0.45: l2 0.0484, TV 6.83 (exact 0.00173)
+      estimators: jump 2.214e-03, residual 1.309e-03 (/ ||I - I_h|| = 1.94, 1.15); J_h = 3.0048e-07, J - J_h = 1.1950e-07, DWR r(u_h)(z~) 1.1772e-07 (effectivity 0.985; without the defect 0.983), sum |eta_K| 1.734e-07, orthogonality defect r(u_h)(z_h) 2.41e-10, duality 1.76e-16, adjoint its 7, enriched sweeps 8 (172921 element solves)
+      scalar-flux error \int s (phi - phi_h)^2: 1.3044e-07 (exact), with phi~ 1.1772e-07 (ratio 0.902536); enriched forward: 6 sweeps, 177061 element solves
+    8     307024     4912384       6        -      1       0           829    1.794e-02    1.438e-01      0.000e+00     18.93
+  ray effects (circles around the source):  r=0.15: l2 0.0127, TV 1.21 (exact 0.103)  r=0.3: l2 0.0155, TV 1.81 (exact 0.00739)  r=0.45: l2 0.0196, TV 2.48 (exact 0.00173)
+      estimators: jump 1.696e-03, residual 9.797e-04 (/ ||I - I_h|| = 1.84, 1.06); J_h = 2.6136e-07, J - J_h = 6.3091e-08, DWR r(u_h)(z~) 6.2456e-08 (effectivity 0.99; without the defect 0.987), sum |eta_K| 9.163e-08, orthogonality defect r(u_h)(z_h) 1.83e-10, duality 4.05e-16, adjoint its 10, enriched sweeps 11 (403915 element solves)
+      scalar-flux error \int s (phi - phi_h)^2: 7.0338e-08 (exact), with phi~ 6.2456e-08 (ratio 0.887946); enriched forward: 11 sweeps, 413994 element solves
+      stop: the next cycle would exceed max_dofs = 5e+06
+
++------------------------------------------+------------------+------------+------------------+
+| Total wallclock time elapsed             |      40.3s     5 |     40.31s |     40.39s     0 |
+|                                          |                  |                               |
+| Section                      | no. calls |   min time  rank |   avg time |   max time  rank |
++------------------------------------------+------------------+------------+------------------+
+| assemble                     |         9 |    0.7626s     0 |    0.7626s |    0.7626s     0 |
+| estimate                     |         9 |     0.293s     0 |     0.293s |     0.293s     0 |
+| goal: adjoint                |         9 |    0.8821s     0 |    0.8821s |    0.8821s     0 |
+| goal: enriched adjoint       |         9 |     16.92s     0 |     16.92s |     16.92s     0 |
+| goal: enriched forward       |        18 |     17.44s     0 |     17.44s |     17.44s     0 |
+| goal: estimators             |         9 |     1.832s     0 |     1.832s |     1.832s     0 |
+| output                       |         9 |   0.04297s     0 |   0.04297s |   0.04297s     0 |
+| refine: adapt + balance      |         8 |     0.188s     0 |     0.188s |     0.188s     0 |
+| refine: mark                 |         8 |  0.004945s     0 |  0.004945s |  0.004945s     0 |
+| refine: transfer + partition |         8 |   0.01743s     0 |   0.01743s |   0.01743s     0 |
+| setup                        |         9 |   0.05416s     0 |   0.05416s |   0.05416s     0 |
+| solve                        |         9 |    0.0818s     0 |    0.0818s |    0.0818s     0 |
+| sweep schedule               |         9 |   0.04328s     0 |   0.04328s |   0.04328s     0 |
++------------------------------------------+------------------+------------+------------------+
+transport sweeps (9): 0.0285 s avg, 0.0304 s max per rank, of which waiting for upstream ranks 7.37e-06 s avg, 1.4e-05 s max
+safe_run: peak RSS 3780 MB

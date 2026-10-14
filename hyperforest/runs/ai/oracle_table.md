@@ -30,3 +30,18 @@
 | oracle all, hp enrich-goal | 0.71M | 1.83e-02 | 3.94e-02 | 4.70e-02 | 3.94 |
 | oracle all, hp enrich-goal | 1.51M | 8.54e-03 | 1.61e-02 | 1.36e-02 | 1.94 |
 | oracle all, hp enrich-goal | 3.46M | 7.26e-03 | 1.23e-02 | 2.30e-02 | 3.94 |
+| efar far, h | 0.53M | 7.39e-02 | 4.30e-02 | 6.07e-02 | 5.50 |
+| efar far, h | 1.08M | 5.51e-02 | 3.43e-02 | 6.21e-02 | 9.13 |
+| efar far, h | 2.22M | 4.24e-02 | 2.30e-02 | 2.30e-02 | 3.26 |
+| efar far, h | 4.47M | 2.96e-02 | 1.73e-02 | 1.40e-02 | 2.47 |
+| efar far, hp enrich-goal | 0.41M | 6.84e-02 | 2.96e-02 | 3.94e-02 | 3.66 |
+| efar far, hp enrich-goal | 0.72M | 4.16e-02 | 2.21e-02 | 2.35e-02 | 3.40 |
+| efar far, hp enrich-goal | 1.47M | 1.50e-02 | 1.40e-02 | 1.58e-02 | 2.49 |
+| efar far, hp enrich-goal | 3.08M | 1.02e-02 | 7.97e-03 | 8.60e-03 | 1.44 |
+| efar all, h | 0.52M | 6.02e-02 | 7.02e-02 | 4.29e-02 | 4.20 |
+| efar all, h | 1.08M | 3.44e-02 | 2.59e-02 | 2.67e-02 | 2.67 |
+| efar all, h | 2.27M | 2.44e-02 | 2.89e-02 | 4.84e-02 | 6.83 |
+| efar all, h | 4.91M | 1.79e-02 | 1.76e-02 | 1.96e-02 | 2.48 |
+| efar all, hp enrich-goal | 1.02M | 1.47e-02 | 3.09e-02 | 4.00e-02 | 3.46 |
+| efar all, hp enrich-goal | 1.91M | 8.71e-03 | 1.91e-02 | 3.30e-02 | 4.71 |
+| efar all, hp enrich-goal | 4.55M | 6.75e-03 | 9.80e-03 | 9.86e-03 | 1.73 |

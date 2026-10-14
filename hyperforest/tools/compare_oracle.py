@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """
-Oracle upper bounds for learned estimators (runs/ai/run_oracle.sh) against
-the baselines of runs/estimators: box source beta = 1, scalar-flux error
+Oracle upper bounds for learned estimators (runs/ai/run_oracle.sh) and their
+computable counterparts (qoi=efar, runs/ai/run_efar.sh) against the
+baselines of runs/estimators: box source beta = 1, scalar-flux error
 (domain), far field r > 0.2 on the 256^2 grid, l2 error and excess total
 variation on the circle r = 0.45, for every cycle above 0.4M dofs.
 
@@ -23,7 +24,11 @@ RUNS = [("jump, h", "runs/estimators/jump", "source-beta1-qdisk"),
         ("oracle far, hp enrich", "runs/ai/oracle-enrich", "qfar"),
         ("oracle far, hp enrich-goal", "runs/ai/oracle-enrich-goal", "qfar"),
         ("oracle all, h", "runs/ai/oracle-all-h", "qfar"),
-        ("oracle all, hp enrich-goal", "runs/ai/oracle-all-enrich-goal", "qfar")]
+        ("oracle all, hp enrich-goal", "runs/ai/oracle-all-enrich-goal", "qfar"),
+        ("efar far, h", "runs/ai/efar", "qefar"),
+        ("efar far, hp enrich-goal", "runs/ai/efar-enrich-goal", "qefar"),
+        ("efar all, h", "runs/ai/efar-all-h", "qefar"),
+        ("efar all, hp enrich-goal", "runs/ai/efar-all-enrich-goal", "qefar")]
 
 
 def main():
