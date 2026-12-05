@@ -262,12 +262,12 @@ namespace PhaseSpaceRTE
   }
 
 
-  template <int dx>
+  template <int dx, int ds>
   class Problem
   {
   public:
-    static constexpr int ds = 2, D = dx + ds;
-    using CellD             = hf::Cell<D>;
+    static constexpr int D = dx + ds;
+    using CellD           = hf::Cell<D>;
 
     Problem(const ProblemData<dx> &data, const Optics<dx> &optics, const Parameters &prm);
     ~Problem();
@@ -748,8 +748,8 @@ namespace PhaseSpaceRTE
   };
 
 
-  template <int dx>
-  Problem<dx>::Problem(const ProblemData<dx> &data, const Optics<dx> &optics, const Parameters &prm)
+  template <int dx, int ds>
+  Problem<dx, ds>::Problem(const ProblemData<dx> &data, const Optics<dx> &optics, const Parameters &prm)
     : comm(MPI_COMM_WORLD)
     , rank(Utilities::MPI::this_mpi_process(comm))
     , pcout(std::cout, rank == 0)
@@ -802,8 +802,8 @@ namespace PhaseSpaceRTE
   }
 
 
-  template <int dx>
-  Problem<dx>::ElementFE::ElementFE(const unsigned int px, const unsigned int ps)
+  template <int dx, int ds>
+  Problem<dx, ds>::ElementFE::ElementFE(const unsigned int px, const unsigned int ps)
     : fe(px, ps)
     , px(px)
     , ps(ps)
@@ -830,8 +830,8 @@ namespace PhaseSpaceRTE
   }
 
 
-  template <int dx>
-  void Problem<dx>::ensure_fe(const unsigned int code)
+  template <int dx, int ds>
+  void Problem<dx, ds>::ensure_fe(const unsigned int code)
   {
     if (fes.size() <= code)
       fes.resize(code + 1);
@@ -840,8 +840,8 @@ namespace PhaseSpaceRTE
   }
 
 
-  template <int dx>
-  bool Problem<dx>::uniform_degrees() const
+  template <int dx, int ds>
+  bool Problem<dx, ds>::uniform_degrees() const
   {
     int lo = 1 << 30, hi = -1;
     for (const uint8_t c : dcode)
@@ -855,8 +855,8 @@ namespace PhaseSpaceRTE
   }
 
 
-  template <int dx>
-  Problem<dx>::~Problem()
+  template <int dx, int ds>
+  Problem<dx, ds>::~Problem()
   {
     MPI_Comm_free(&sweep_comm);
   }
@@ -865,8 +865,8 @@ namespace PhaseSpaceRTE
   // spatial coarse mesh: the unit square / cube as one tree, a distorted
   // 8^dx mesh or a gmsh mesh (every coarse cell is a tree); boundary ids
   // 0 .. 2dx-1 on the faces of the unit square / cube, 2dx elsewhere
-  template <int dx>
-  void Problem<dx>::make_coarse_mesh(Triangulation<dx> &tria) const
+  template <int dx, int ds>
+  void Problem<dx, ds>::make_coarse_mesh(Triangulation<dx> &tria) const
   {
     if (prm.mesh == "square")
       GridGenerator::hyper_cube(tria, 0.0, 1.0);
@@ -917,8 +917,8 @@ namespace PhaseSpaceRTE
   }
 
 
-  template <int dx>
-  void Problem<dx>::setup()
+  template <int dx, int ds>
+  void Problem<dx, ds>::setup()
   {
     TimerOutput::Scope t(timer, "setup");
     forest->build_ghost_layer();
@@ -976,8 +976,8 @@ namespace PhaseSpaceRTE
   }
 
 
-  template <int dx>
-  void Problem<dx>::build_angular_data()
+  template <int dx, int ds>
+  void Problem<dx, ds>::build_angular_data()
   {
     std::map<std::pair<hf::Cell<ds>, unsigned int>, int32_t> index;
     ang.clear();
@@ -1003,8 +1003,8 @@ namespace PhaseSpaceRTE
   // directions, basis values and derivatives; with full also the moments
   // \int_S R_k psi_j and the fine rule for the inflow data (the local
   // problems of the estimators need neither)
-  template <int dx>
-  void Problem<dx>::make_angular_data(const CellD &c, const ElementFE &E, AngularData &A, const bool full) const
+  template <int dx, int ds>
+  void Problem<dx, ds>::make_angular_data(const CellD &c, const ElementFE &E, AngularData &A, const bool full) const
   {
     const SphericalHarmonics &Y = *data.harmonics;
     {
@@ -1149,8 +1149,8 @@ namespace PhaseSpaceRTE
 
   // The union of the spatial factors of all elements, with all ancestors:
   // a tree per coarse spatial cell whose leaves refine every spatial factor.
-  template <int dx>
-  void Problem<dx>::build_moment_mesh()
+  template <int dx, int ds>
+  void Problem<dx, ds>::build_moment_mesh()
   {
     using CellX = hf::Cell<dx>;
     std::vector<CellX> mine;
@@ -1415,8 +1415,8 @@ namespace PhaseSpaceRTE
   }
 
 
-  template <int dx>
-  int Problem<dx>::face_kind(const CellD &c, const int f, int &bid) const
+  template <int dx, int ds>
+  int Problem<dx, ds>::face_kind(const CellD &c, const int f, int &bid) const
   {
     bid = -1;
     if (!c.touches_root_face(f))
@@ -1448,11 +1448,11 @@ namespace PhaseSpaceRTE
   //  wall:      rho I(x, s_r), rho = rho_s or Fresnel towards n_ext, plus the
   //             transmitted exterior intensity (returned in ext)
   //  interface: rho_k I_k(x, s_r) + tau_j (n_k / n_j)^2 I_j(x, s_i)
-  template <int dx>
-  void Problem<dx>::face_couplings(const CellD &c, const int f, const int kind, const int bid,
-                                   const std::array<double, D> &xi, const Point<dx> &x,
-                                   const Tensor<1, 3> &nn, const double phi, const double mu,
-                                   std::vector<Coupling> &out, double &ext) const
+  template <int dx, int ds>
+  void Problem<dx, ds>::face_couplings(const CellD &c, const int f, const int kind, const int bid,
+                                       const std::array<double, D> &xi, const Point<dx> &x,
+                                       const Tensor<1, 3> &nn, const double phi, const double mu,
+                                       std::vector<Coupling> &out, double &ext) const
   {
     const auto add = [&](const bool across, const Tensor<1, 3> &st, const double coef) {
       if (coef == 0.0)
@@ -1517,10 +1517,10 @@ namespace PhaseSpaceRTE
   // The inflow quadrature points of face f of element i with their
   // couplings: fn(xi, x, weight = -(s.n) dA dOmega, phi, mu, couplings, ext).
   // Rules finer than on plain faces (the targets change leaf within the face).
-  template <int dx>
+  template <int dx, int ds>
   template <typename F>
-  void Problem<dx>::for_each_coupling_point(const int32_t i, const int f, const int kind, const int bid,
-                                            F &&fn) const
+  void Problem<dx, ds>::for_each_coupling_point(const int32_t i, const int f, const int kind, const int bid,
+                                                F &&fn) const
   {
     const CellD &      c   = forest->local_cell(i);
     const Geo          g   = geo(c);
@@ -1578,8 +1578,8 @@ namespace PhaseSpaceRTE
   }
 
 
-  template <int dx>
-  void Problem<dx>::assemble()
+  template <int dx, int ds>
+  void Problem<dx, ds>::assemble()
   {
     TimerOutput::Scope t(timer, "assemble");
     const int32_t      N = forest->n_local();
@@ -2123,8 +2123,8 @@ namespace PhaseSpaceRTE
   // couplings (Kahn); cycles (faces where s.n changes sign within S on
   // distorted meshes) are broken at the waiting element of smallest
   // priority = mean direction . centre.
-  template <int dx>
-  void Problem<dx>::build_sweep_order()
+  template <int dx, int ds>
+  void Problem<dx, ds>::build_sweep_order()
   {
     TimerOutput::Scope   t(timer, "sweep schedule");
     const int32_t        N = forest->n_local();
@@ -2224,9 +2224,9 @@ namespace PhaseSpaceRTE
   // of the waiting element of smallest priority are lagged, as in the local
   // ordering. Without cycles (axis-parallel faces) the parallel sweep is
   // the exact inverse of the block-triangular A on any partition.
-  template <int dx>
-  void Problem<dx>::build_parallel_sweep(const std::vector<int32_t> &pos,
-                                         const std::vector<double> & prio)
+  template <int dx, int ds>
+  void Problem<dx, ds>::build_parallel_sweep(const std::vector<int32_t> &pos,
+                                             const std::vector<double> & prio)
   {
     const int32_t      N  = forest->n_local();
     const int32_t      NG = forest->n_ghosts();
@@ -2502,8 +2502,8 @@ namespace PhaseSpaceRTE
   }
 
 
-  template <int dx>
-  void Problem<dx>::vmult(VectorType &dst, const VectorType &src) const
+  template <int dx, int ds>
+  void Problem<dx, ds>::vmult(VectorType &dst, const VectorType &src) const
   {
     src.update_ghost_values();
     const int32_t N     = forest->n_local();
@@ -2550,8 +2550,8 @@ namespace PhaseSpaceRTE
 
 
   // y_i = A_ii^{-1} (r_i - sum over honored inflow couplings A_ij y_j)
-  template <int dx>
-  void Problem<dx>::solve_element(const int32_t i, double *y, const double *r) const
+  template <int dx, int ds>
+  void Problem<dx, ds>::solve_element(const int32_t i, double *y, const double *r) const
   {
     const ElementFE &E  = efe(i);
     const unsigned   n  = E.n;
@@ -2587,8 +2587,8 @@ namespace PhaseSpaceRTE
   // by other ranks in small batches as they are computed, and receive
   // whatever arrives in between. The result does not depend on the timing:
   // every honored coupling is waited for, lagged ones are never read.
-  template <int dx>
-  void Problem<dx>::sweep(VectorType &dst, const VectorType &src) const
+  template <int dx, int ds>
+  void Problem<dx, ds>::sweep(VectorType &dst, const VectorType &src) const
   {
     double *      y   = dst.begin();
     const double *r   = src.begin();
@@ -2701,8 +2701,8 @@ namespace PhaseSpaceRTE
 
   // coef[node][ix][k] = \int R_k u(x, s) ds at the nodes of every moment
   // mesh node, pushed down to the leaves (exact: nested Q1 spaces)
-  template <int dx>
-  void Problem<dx>::compute_moment_coefficients(const VectorType &src, std::vector<double> &coef) const
+  template <int dx, int ds>
+  void Problem<dx, ds>::compute_moment_coefficients(const VectorType &src, std::vector<double> &coef) const
   {
     const double        factor = ProblemData<dx>::mu_symmetric ? 2.0 : 1.0;
     const unsigned int  nX     = nXm;
@@ -2753,8 +2753,8 @@ namespace PhaseSpaceRTE
 
 
   // dst -= rho_d / pi \int_S (s.n)_- psi \int_F q phi dA, q = outgoing flux
-  template <int dx>
-  void Problem<dx>::apply_diffuse(const VectorType &src, VectorType &dst) const
+  template <int dx, int ds>
+  void Problem<dx, ds>::apply_diffuse(const VectorType &src, VectorType &dst) const
   {
     const unsigned int  nXf    = mxface[0].size();
     const double        factor = ProblemData<dx>::mu_symmetric ? 2.0 : 1.0;
@@ -2840,8 +2840,8 @@ namespace PhaseSpaceRTE
   // matrix, 3x3 Gauss, on walls with specular couplings that of
   // for_each_coupling_point, so that I = 1 is reproduced with the emission
   // 1 - albedo)
-  template <int dx>
-  void Problem<dx>::build_brdf()
+  template <int dx, int ds>
+  void Problem<dx, ds>::build_brdf()
   {
     bcells.clear();
     bfaces.clear();
@@ -3024,8 +3024,8 @@ namespace PhaseSpaceRTE
   // mesh, m_k(x) the panel moments of I(x, .) (k < brdf_K; k = brdf_K: the
   // outgoing flux \int (s.n)_+ I ds), gathered from the elements and pushed
   // down to the leaves (exact: nested Q1 traces)
-  template <int dx>
-  void Problem<dx>::brdf_traces(const VectorType &src, std::vector<double> &integ) const
+  template <int dx, int ds>
+  void Problem<dx, ds>::brdf_traces(const VectorType &src, std::vector<double> &integ) const
   {
     const unsigned int  nXf = mxface[0].size(), K1 = brdf_K + 1;
     const double        factor = ProblemData<dx>::mu_symmetric ? 2.0 : 1.0;
@@ -3117,8 +3117,8 @@ namespace PhaseSpaceRTE
 
 
   // dst -= \int_F \int_S (s.n)_- psi_j phi_a sum_k F(s, s'_k) m_k dA ds
-  template <int dx>
-  void Problem<dx>::apply_brdf(const VectorType &src, VectorType &dst) const
+  template <int dx, int ds>
+  void Problem<dx, ds>::apply_brdf(const VectorType &src, VectorType &dst) const
   {
     std::vector<double> integ, Ib;
     brdf_traces(src, integ);
@@ -3149,8 +3149,8 @@ namespace PhaseSpaceRTE
   // Energy balance of the BRDF walls: the incident flux \int\int (s.n)_+ I
   // (exact on the angular cells, and with the hemisphere rule) and the
   // reflected flux into the domain (with the inflow rule of the matrix)
-  template <int dx>
-  void Problem<dx>::brdf_balance() const
+  template <int dx, int ds>
+  void Problem<dx, ds>::brdf_balance() const
   {
     std::vector<double> integ, Ib;
     brdf_traces(solution, integ);
@@ -3193,8 +3193,8 @@ namespace PhaseSpaceRTE
 
 
   // dst = S src: sigma_s sum_k A_l/(2l+1) \int_S R_k psi \int_K M_k phi
-  template <int dx>
-  void Problem<dx>::apply_scattering(const VectorType &src, VectorType &dst) const
+  template <int dx, int ds>
+  void Problem<dx, ds>::apply_scattering(const VectorType &src, VectorType &dst) const
   {
     std::vector<double> coef;
     compute_moment_coefficients(src, coef);
@@ -3250,38 +3250,42 @@ namespace PhaseSpaceRTE
   }
 
 
-  template <int dx>
+  template <int dx, int ds>
   struct SystemOperator
   {
-    const Problem<dx> &p;
-    void               vmult(VectorType &dst, const VectorType &src) const
+    static constexpr int    nds = ds; // angular dimension of the operator
+    const Problem<dx, ds> &p;
+    void                    vmult(VectorType &dst, const VectorType &src) const
     {
       p.vmult(dst, src);
     }
   };
-  template <int dx>
+  template <int dx, int ds>
   struct Preconditioner
   {
-    const Problem<dx> &p;
-    void               vmult(VectorType &dst, const VectorType &src) const
+    static constexpr int    nds = ds; // angular dimension of the operator
+    const Problem<dx, ds> &p;
+    void                    vmult(VectorType &dst, const VectorType &src) const
     {
       p.precondition(dst, src);
     }
   };
-  template <int dx>
+  template <int dx, int ds>
   struct MirrorOperator
   {
-    const Problem<dx> &p;
-    void               vmult(Vector<double> &dst, const Vector<double> &src) const
+    static constexpr int    nds = ds; // angular dimension of the operator
+    const Problem<dx, ds> &p;
+    void                    vmult(Vector<double> &dst, const Vector<double> &src) const
     {
       p.mirror_vmult(dst, src);
     }
   };
-  template <int dx>
+  template <int dx, int ds>
   struct MirrorSweep
   {
-    const Problem<dx> &p;
-    void               vmult(Vector<double> &dst, const Vector<double> &src) const
+    static constexpr int    nds = ds; // angular dimension of the operator
+    const Problem<dx, ds> &p;
+    void                    vmult(Vector<double> &dst, const Vector<double> &src) const
     {
       p.mirror_sweep(dst, src);
     }
@@ -3297,7 +3301,7 @@ namespace PhaseSpaceRTE
   // the iteration count follow SolverGMRES; deal.II's SolverFGMRES (9.5)
   // tests convergence only from the second step on. With must_converge =
   // false, reaching the iteration limit is not an error (inner solves).
-  template <typename VT, typename MatrixType, typename PreconditionerType>
+  template <int ds, typename VT, typename MatrixType, typename PreconditionerType>
   void fgmres(const MatrixType &        A,
               VT &                      x,
               const VT &                b,
@@ -3306,6 +3310,10 @@ namespace PhaseSpaceRTE
               const unsigned int        m,
               const bool                must_converge = true)
   {
+    // the operator and the preconditioner must act on the angular
+    // dimension of the caller
+    static_assert(MatrixType::nds == ds, "fgmres: operator with a different angular dimension");
+    static_assert(PreconditionerType::nds == ds, "fgmres: preconditioner with a different angular dimension");
     // basis vectors from deal.II's pool, reused by the next solve
     GrowingVectorMemory<VT>                         memory;
     std::vector<typename VectorMemory<VT>::Pointer> pool;
@@ -3413,8 +3421,8 @@ namespace PhaseSpaceRTE
   // The coarse space of coarse=mirror (see MirrorCoarse): mirror axes,
   // boxes, Galerkin operator on rank 0, groups of mirror images and the
   // order of the coarse sweep
-  template <int dx>
-  void Problem<dx>::setup_mirror()
+  template <int dx, int ds>
+  void Problem<dx, ds>::setup_mirror()
   {
     TimerOutput::Scope t(timer, "coarse space");
     Timer              clock;
@@ -3783,8 +3791,8 @@ namespace PhaseSpaceRTE
 
 
   // the box containing the projection of c
-  template <int dx>
-  int32_t Problem<dx>::mirror_box(const CellD &c) const
+  template <int dx, int ds>
+  int32_t Problem<dx, ds>::mirror_box(const CellD &c) const
   {
     CellD p = c;
     for (int d = 0; d < dx; ++d)
@@ -3803,8 +3811,8 @@ namespace PhaseSpaceRTE
 
   // P[a * nb + b] = coarse basis function b of the box at the node a of
   // element c: constant along the mirror axes, Q1 in the other coordinates
-  template <int dx>
-  void Problem<dx>::mirror_prolongation(const CellD &c, const int32_t box, double *P) const
+  template <int dx, int ds>
+  void Problem<dx, ds>::mirror_prolongation(const CellD &c, const int32_t box, double *P) const
   {
     const ElementFE &  E0    = base_fe();
     const unsigned int nX = E0.nX, nS = E0.nS;
@@ -3838,8 +3846,8 @@ namespace PhaseSpaceRTE
 
 
   // rc = P^T r on rank 0 (the coarse test functions are sums of fine ones)
-  template <int dx>
-  void Problem<dx>::mirror_restrict(const VectorType &r, Vector<double> &rc) const
+  template <int dx, int ds>
+  void Problem<dx, ds>::mirror_restrict(const VectorType &r, Vector<double> &rc) const
   {
     const unsigned int  nb = mirror->nb, n = base_fe().n;
     std::vector<double> P(n * nb);
@@ -3860,8 +3868,8 @@ namespace PhaseSpaceRTE
 
 
   // z = P ec (ec on all ranks)
-  template <int dx>
-  void Problem<dx>::mirror_prolongate(const Vector<double> &ec, VectorType &z) const
+  template <int dx, int ds>
+  void Problem<dx, ds>::mirror_prolongate(const Vector<double> &ec, VectorType &z) const
   {
     const unsigned int  nb = mirror->nb, n = base_fe().n;
     std::vector<double> P(n * nb);
@@ -3884,8 +3892,8 @@ namespace PhaseSpaceRTE
 
   // y = -P^T (S + D) P x on rank 0 (D: diffuse and BRDF walls), x given by
   // rank 0 (all ranks call this)
-  template <int dx>
-  void Problem<dx>::mirror_fine(const Vector<double> &x, Vector<double> &y) const
+  template <int dx, int ds>
+  void Problem<dx, ds>::mirror_fine(const Vector<double> &x, Vector<double> &y) const
   {
     Vector<double> xa(mirror->size);
     if (rank == 0)
@@ -3908,8 +3916,8 @@ namespace PhaseSpaceRTE
 
 
   // dst = P^T (A - S) P src (rank 0; the other ranks wait in mirror_solve)
-  template <int dx>
-  void Problem<dx>::mirror_vmult(Vector<double> &dst, const Vector<double> &src) const
+  template <int dx, int ds>
+  void Problem<dx, ds>::mirror_vmult(Vector<double> &dst, const Vector<double> &src) const
   {
     const MirrorCoarse &M  = *mirror;
     const unsigned int  nb = M.nb;
@@ -3939,8 +3947,8 @@ namespace PhaseSpaceRTE
 
 
   // block Gauss-Seidel sweep over the groups of the coarse operator (rank 0)
-  template <int dx>
-  void Problem<dx>::mirror_sweep(Vector<double> &y, const Vector<double> &r) const
+  template <int dx, int ds>
+  void Problem<dx, ds>::mirror_sweep(Vector<double> &y, const Vector<double> &r) const
   {
     const MirrorCoarse &M  = *mirror;
     const unsigned int  nb = M.nb;
@@ -3977,8 +3985,8 @@ namespace PhaseSpaceRTE
 
   // ec = (P^T (A - S) P)^{-1} rc: FGMRES on rank 0 (rc there), ec on all
   // ranks; the other ranks serve the fine terms of mirror_vmult meanwhile
-  template <int dx>
-  void Problem<dx>::mirror_solve(Vector<double> &ec, const Vector<double> &rc) const
+  template <int dx, int ds>
+  void Problem<dx, ds>::mirror_solve(Vector<double> &ec, const Vector<double> &rc) const
   {
     ++mirror->n_solves;
     ec.reinit(mirror->size);
@@ -3987,7 +3995,7 @@ namespace PhaseSpaceRTE
     {
       SolverControl control(5000, prm.coarse_tol * rc.l2_norm());
       if (rc.l2_norm() > 0)
-        fgmres(MirrorOperator<dx>{*this}, ec, rc, MirrorSweep<dx>{*this}, control, 100, false);
+        fgmres<ds>(MirrorOperator<dx, ds>{*this}, ec, rc, MirrorSweep<dx, ds>{*this}, control, 100, false);
       mirror->n_inner += control.last_step();
       int go = 0;
       if (fine)
@@ -4010,8 +4018,8 @@ namespace PhaseSpaceRTE
   // Without a coarse space: one transport sweep. With coarse=mirror: the
   // coarse correction first (exact if the residual is mirror-invariant), then
   // a sweep on the remaining residual.
-  template <int dx>
-  void Problem<dx>::precondition(VectorType &dst, const VectorType &src) const
+  template <int dx, int ds>
+  void Problem<dx, ds>::precondition(VectorType &dst, const VectorType &src) const
   {
     if (!mirror)
     {
@@ -4030,8 +4038,8 @@ namespace PhaseSpaceRTE
   }
 
 
-  template <int dx>
-  unsigned int Problem<dx>::solve()
+  template <int dx, int ds>
+  unsigned int Problem<dx, ds>::solve()
   {
     TimerOutput::Scope t(timer, "solve");
     // the exactly representable cases start from zero (the transferred
@@ -4048,7 +4056,7 @@ namespace PhaseSpaceRTE
     if (prm.coarse == "mirror")
       setup_mirror();
     SolverControl control(prm.max_its, prm.tol * bnorm);
-    fgmres(SystemOperator<dx>{*this}, solution, rhs, Preconditioner<dx>{*this}, control, 98);
+    fgmres<ds>(SystemOperator<dx, ds>{*this}, solution, rhs, Preconditioner<dx, ds>{*this}, control, 98);
     return control.last_step();
   }
 
@@ -4083,28 +4091,30 @@ namespace PhaseSpaceRTE
   // data were exact (energy-type Pythagoras of nested Galerkin spaces).
   // ---------------------------------------------------------------------
 
-  template <int dx>
+  template <int dx, int ds>
   struct TransposedOperator
   {
-    const Problem<dx> &p;
-    void               vmult(VectorType &dst, const VectorType &src) const
+    static constexpr int    nds = ds; // angular dimension of the operator
+    const Problem<dx, ds> &p;
+    void                    vmult(VectorType &dst, const VectorType &src) const
     {
       p.vmult_T(dst, src);
     }
   };
-  template <int dx>
+  template <int dx, int ds>
   struct TransposedSweep
   {
-    const Problem<dx> &p;
-    void               vmult(VectorType &dst, const VectorType &src) const
+    static constexpr int    nds = ds; // angular dimension of the operator
+    const Problem<dx, ds> &p;
+    void                    vmult(VectorType &dst, const VectorType &src) const
     {
       p.sweep_T(dst, src);
     }
   };
 
 
-  template <int dx>
-  bool Problem<dx>::local_problems_ok() const
+  template <int dx, int ds>
+  bool Problem<dx, ds>::local_problems_ok() const
   {
     return !optics.graded && optics.walls.empty() && !(optics.fresnel_interfaces && optics.n) && !any_scattering &&
            !optics.mms && prm.coarse == "none";
@@ -4115,8 +4125,8 @@ namespace PhaseSpaceRTE
   // of the unit square): the normalisation W and the exact value from the
   // exact scalar flux, in polar coordinates around the centre (40 Gauss
   // points in the radius, 256 / 2048 equal steps in the angle)
-  template <int dx>
-  void Problem<dx>::setup_qoi()
+  template <int dx, int ds>
+  void Problem<dx, ds>::setup_qoi()
   {
     if (prm.qoi.empty())
       return;
@@ -4220,8 +4230,8 @@ namespace PhaseSpaceRTE
 
   // jx[ix] = (2 /) W \int_c w(x) v_ix(x) dx (2: the symmetric half mu < 0 of
   // the 4D phase space), on 4 x (cell size / width of w) copies of a Gauss rule
-  template <int dx>
-  void Problem<dx>::qoi_spatial(const CellD &c, const ElementFE &E, double *jx) const
+  template <int dx, int ds>
+  void Problem<dx, ds>::qoi_spatial(const CellD &c, const ElementFE &E, double *jx) const
   {
     if (qoi.type == 3)
       return far_spatial(c, E, jx);
@@ -4279,8 +4289,8 @@ namespace PhaseSpaceRTE
 
 
   // qoi=far: the exact scalar flux, bilinear on the cell-centred grid
-  template <int dx>
-  double Problem<dx>::far_exact_at(const Point<dx> &x) const
+  template <int dx, int ds>
+  double Problem<dx, ds>::far_exact_at(const Point<dx> &x) const
   {
     const int    n = far_n;
     const double u = x[0] * n - 0.5, v = x[1] * n - 0.5;
@@ -4293,8 +4303,8 @@ namespace PhaseSpaceRTE
 
 
   // phi_h at the reference point xi of the moment-mesh node (far_coef)
-  template <int dx>
-  double Problem<dx>::far_phi_h(const int32_t node, const double *xi) const
+  template <int dx, int ds>
+  double Problem<dx, ds>::far_phi_h(const int32_t node, const double *xi) const
   {
     std::vector<double> v(nXm);
     mX->values(xi, v.data());
@@ -4308,8 +4318,8 @@ namespace PhaseSpaceRTE
   // efar: phi~ at the reference point xi of a leaf, by Lagrange
   // interpolation of its values at the far_m^dx Gauss points (exact: phi~
   // has degree <= max px + 1 < far_m on the leaf)
-  template <int dx>
-  double Problem<dx>::far_ref_at(const int32_t leaf, const double *xi) const
+  template <int dx, int ds>
+  double Problem<dx, ds>::far_ref_at(const int32_t leaf, const double *xi) const
   {
     const QGauss<1> &   g1 = gauss1[far_m];
     const unsigned int  m  = far_m;
@@ -4347,8 +4357,8 @@ namespace PhaseSpaceRTE
   // stored weights (phi_h is a polynomial on each leaf); if k is finer than
   // the moment mesh (children in element problems), on k inside the leaf
   // that contains it. Cached by spatial cell and degree until the next cycle.
-  template <int dx>
-  void Problem<dx>::far_spatial(const CellD &c, const ElementFE &E, double *jx) const
+  template <int dx, int ds>
+  void Problem<dx, ds>::far_spatial(const CellD &c, const ElementFE &E, double *jx) const
   {
     using CellX   = hf::Cell<dx>;
     const CellX k = ps.spatial_cell(c);
@@ -4451,8 +4461,8 @@ namespace PhaseSpaceRTE
   // qoi=efar: the forward problem in the enriched space (degrees px + 1,
   // ps + 1 on every element) by forward sweeps of the element problems with
   // the enriched upwind data, as enriched_adjoint() in the reverse direction
-  template <int dx>
-  void Problem<dx>::enriched_forward()
+  template <int dx, int ds>
+  void Problem<dx, ds>::enriched_forward()
   {
     TimerOutput::Scope        t(timer, "goal: enriched forward");
     const int32_t             N = forest->n_local();
@@ -4540,8 +4550,8 @@ namespace PhaseSpaceRTE
   // coefficients), efar: u~ and phi~ at the leaf points, the weights
   // s (phi_r - phi_h) at the leaf points and the integrals far_err2,
   // far_est2, far_cross over the leaves
-  template <int dx>
-  void Problem<dx>::far_prepare()
+  template <int dx, int ds>
+  void Problem<dx, ds>::far_prepare()
   {
     using CellX = hf::Cell<dx>;
     compute_moment_coefficients(solution, far_coef);
@@ -4655,8 +4665,8 @@ namespace PhaseSpaceRTE
 
 
   // dst = A^T src (the block part; no scattering / diffuse walls)
-  template <int dx>
-  void Problem<dx>::vmult_T(VectorType &dst, const VectorType &src) const
+  template <int dx, int ds>
+  void Problem<dx, ds>::vmult_T(VectorType &dst, const VectorType &src) const
   {
     dst = 0; // with the ghost entries, which collect the couplings to other ranks
     const int32_t N = forest->n_local();
@@ -4696,8 +4706,8 @@ namespace PhaseSpaceRTE
   // over the readers j of i of B_ji^T y_j); couplings to other ranks are
   // dropped (block Jacobi across ranks, FGMRES converges in about as many
   // iterations as rank crossings along the characteristics)
-  template <int dx>
-  void Problem<dx>::sweep_T(VectorType &dst, const VectorType &src) const
+  template <int dx, int ds>
+  void Problem<dx, ds>::sweep_T(VectorType &dst, const VectorType &src) const
   {
     dst = src;
     double *y = dst.begin();
@@ -4729,8 +4739,8 @@ namespace PhaseSpaceRTE
 
 
   // the discrete adjoint A^T z_h = j of the quantity of interest
-  template <int dx>
-  void Problem<dx>::solve_adjoint()
+  template <int dx, int ds>
+  void Problem<dx, ds>::solve_adjoint()
   {
     TimerOutput::Scope t(timer, "goal: adjoint");
     AssertThrow(!any_scattering && n_bslots == 0 && brdf_K == 0,
@@ -4763,15 +4773,15 @@ namespace PhaseSpaceRTE
     if (jn == 0)
       return;
     SolverControl control(prm.max_its, prm.tol * jn);
-    fgmres(TransposedOperator<dx>{*this}, adjoint, qoi_vec, TransposedSweep<dx>{*this}, control, 98);
+    fgmres<ds>(TransposedOperator<dx, ds>{*this}, adjoint, qoi_vec, TransposedSweep<dx, ds>{*this}, control, 98);
     adjoint_its = control.last_step();
     // discrete duality j.u_h = z_h.b (up to the two solver tolerances)
     dwr_check = std::abs(J_h - adjoint * rhs) / std::max(std::abs(J_h), 1e-300);
   }
 
 
-  template <int dx>
-  const typename Problem<dx>::AngularData &Problem<dx>::angular_data(const CellD &c, const ElementFE &E) const
+  template <int dx, int ds>
+  const typename Problem<dx, ds>::AngularData &Problem<dx, ds>::angular_data(const CellD &c, const ElementFE &E) const
   {
     const auto key = std::make_pair(ps.angular_cell(c), E.ps);
     auto       it  = ang_cache.find(key);
@@ -4784,9 +4794,9 @@ namespace PhaseSpaceRTE
   }
 
 
-  template <int dx>
-  void Problem<dx>::spatial_rule(const CellD &c, const unsigned int m, std::vector<std::array<double, dx>> &xi,
-                                 std::vector<double> &w) const
+  template <int dx, int ds>
+  void Problem<dx, ds>::spatial_rule(const CellD &c, const unsigned int m, std::vector<std::array<double, dx>> &xi,
+                                     std::vector<double> &w) const
   {
     std::array<std::vector<double>, dx> br;
     for (int d = 0; d < dx; ++d)
@@ -4908,9 +4918,9 @@ namespace PhaseSpaceRTE
   // and \int_{dc+} |s.n| z_out v. Values outside c: siblings in K from
   // `sibling` (by child id), beyond K the field `outside` of the face
   // neighbours of K, on the domain boundary the inflow data (primal) or 0.
-  template <int dx>
-  void Problem<dx>::local_problem(const int32_t i, const CellD &c, const ElementFE &E, const bool adjoint,
-                                  const Field *outside, const SiblingFn &sibling, double *A, double *b) const
+  template <int dx, int ds>
+  void Problem<dx, ds>::local_problem(const int32_t i, const CellD &c, const ElementFE &E, const bool adjoint,
+                                      const Field *outside, const SiblingFn &sibling, double *A, double *b) const
   {
     const CellD &      K  = forest->local_cell(i);
     const Geo          g  = geo(c);
@@ -5113,10 +5123,10 @@ namespace PhaseSpaceRTE
   // of the element; either may be nullptr), ||R||_K^2 and the inflow jumps
   // \int_{dK-} |s.n| [u_h]^2; Gauss rules of Ep (cut at the faces of the box
   // source; on inflow boundaries with data 4 copies)
-  template <int dx>
-  void Problem<dx>::element_residual(const int32_t i, const Field &U, const ElementFE &Ep, const double *zt,
-                                     const double *zh, double &res2, double &jump2, double &r_zt,
-                                     double &r_zh) const
+  template <int dx, int ds>
+  void Problem<dx, ds>::element_residual(const int32_t i, const Field &U, const ElementFE &Ep, const double *zt,
+                                         const double *zh, double &res2, double &jump2, double &r_zt,
+                                         double &r_zh) const
   {
     const CellD &      K  = forest->local_cell(i);
     const Geo          g  = geo(K);
@@ -5248,8 +5258,8 @@ namespace PhaseSpaceRTE
   // the elements whose face neighbours changed are solved again, until no
   // value changes by more than 1e-12 relative (without cycles: as many
   // sweeps as rank crossings along the characteristics, plus one)
-  template <int dx>
-  void Problem<dx>::enriched_adjoint()
+  template <int dx, int ds>
+  void Problem<dx, ds>::enriched_adjoint()
   {
     TimerOutput::Scope        t(timer, "goal: enriched adjoint");
     const int32_t             N = forest->n_local();
@@ -5339,8 +5349,8 @@ namespace PhaseSpaceRTE
   // contributions eta_K (qoi=), the marking indicator `ind`; a line of
   // estimators-<tag>.csv per cycle (global values, effectivities against
   // the exact errors when known), est-<tag>-cycle<k>.csv with est_out=1
-  template <int dx>
-  void Problem<dx>::goal_estimate(const unsigned int cycle, const double I_err, const double I_norm)
+  template <int dx, int ds>
+  void Problem<dx, ds>::goal_estimate(const unsigned int cycle, const double I_err, const double I_norm)
   {
     AssertThrow(local_problems_ok(), ExcMessage("estimator=residual|dwr, hp_rule=enrich* need non-graded media, "
                                                 "sigma_s = 0, no reflecting walls / interfaces, coarse=none"));
@@ -5545,8 +5555,8 @@ namespace PhaseSpaceRTE
   // spatial part, residual eta^2, signed DWR eta) and the true local error
   // ||I - u_h||^2_K (searchlight / source: exact intensity at m^D Gauss
   // points, m = max(px, ps) + 3); <output>/est-<tag>-cycle<k>.csv
-  template <int dx>
-  void Problem<dx>::est_output(const unsigned int cycle) const
+  template <int dx, int ds>
+  void Problem<dx, ds>::est_output(const unsigned int cycle) const
   {
     constexpr int       nf    = 14;
     const bool          exact = (data.test_case == ProblemData<dx>::Case::searchlight ||
@@ -5645,8 +5655,8 @@ namespace PhaseSpaceRTE
   // indicators, modal energies); labels: the DWR contribution eta_K of the
   // quantity of interest (qoi=efar / far: of the scalar-flux error) and the
   // true local error ||I - u_h||^2_K when the exact solution is known.
-  template <int dx>
-  void Problem<dx>::ai_output(const unsigned int cycle) const
+  template <int dx, int ds>
+  void Problem<dx, ds>::ai_output(const unsigned int cycle) const
   {
     static const char *node_columns[] = {"gid",      "x",        "y",       "phi",      "mu",      "hphi",
                                          "hmu",      "hx",       "level",   "px",       "ps",      "beta_hx",
@@ -5836,9 +5846,9 @@ namespace PhaseSpaceRTE
   // couple). du[o] = ||u_o -
   // u_0||^2_{K x S}, dz[o] the same for the adjoint (Z != nullptr); -1 where
   // the option is not allowed (px_max, ps_max, max_level).
-  template <int dx>
-  void Problem<dx>::predict(const int32_t i, const Field &U, const Field *Z, std::array<double, 3> &du,
-                            std::array<double, 3> &dz) const
+  template <int dx, int ds>
+  void Problem<dx, ds>::predict(const int32_t i, const Field &U, const Field *Z, std::array<double, 3> &du,
+                                std::array<double, 3> &dz) const
   {
     const CellD &     K  = forest->local_cell(i);
     const ElementFE & E  = efe(i);
@@ -6017,8 +6027,8 @@ namespace PhaseSpaceRTE
 
 
   // eta^2 = sum over all faces (spatial and angular) of h/2 \int [u]^2
-  template <int dx>
-  void Problem<dx>::estimate()
+  template <int dx, int ds>
+  void Problem<dx, ds>::estimate()
   {
     TimerOutput::Scope t(timer, "estimate");
     solution.update_ghost_values();
@@ -6105,8 +6115,8 @@ namespace PhaseSpaceRTE
   // Legendre coefficients of u on element i (tensor product: the 1D
   // transforms axis by axis), their energies by the highest index in the
   // spatial and in the angular axes, scaled by the measure of K x S
-  template <int dx>
-  typename Problem<dx>::ModalSplit Problem<dx>::modal_split(const int32_t i, const double *u) const
+  template <int dx, int ds>
+  typename Problem<dx, ds>::ModalSplit Problem<dx, ds>::modal_split(const int32_t i, const double *u) const
   {
     const ElementFE &   E = efe(i);
     const unsigned int  mx = E.px + 1, ms = E.ps + 1;
@@ -6164,8 +6174,8 @@ namespace PhaseSpaceRTE
   // h refinement by eta^2 (about growth x N / (2^D - 1) elements); with
   // hp=1 each marked element is refined in h or in p (see below), and the
   // degrees are lowered where their top modes are negligible
-  template <int dx>
-  void Problem<dx>::refine(const unsigned int cycle)
+  template <int dx, int ds>
+  void Problem<dx, ds>::refine(const unsigned int cycle)
   {
     TimerOutput::Scope   t(timer, "refine: mark");
     const int32_t        N = forest->n_local();
@@ -6515,9 +6525,9 @@ namespace PhaseSpaceRTE
   }
 
 
-  template <int dx>
-  void Problem<dx>::errors(double &phi_err, double &phi_norm, double &I_err, double &I_norm,
-                           double &max_err)
+  template <int dx, int ds>
+  void Problem<dx, ds>::errors(double &phi_err, double &phi_norm, double &I_err, double &I_norm,
+                               double &max_err)
   {
     phi_err = phi_norm = I_err = I_norm = max_err = phi_err_fine = 0;
     if (optics.exact)
@@ -6726,8 +6736,8 @@ namespace PhaseSpaceRTE
   //   ptslice-*.vtk     the angular factors S (in the (phi, mu) plane) of the
   //                     elements whose spatial factor contains a point x0 on
   //                     the beam axis, with I(x0, s)
-  template <int dx>
-  void Problem<dx>::output(const unsigned int cycle) const
+  template <int dx, int ds>
+  void Problem<dx, ds>::output(const unsigned int cycle) const
   {
     TimerOutput::Scope t(timer, "output");
     std::vector<double> coef;
@@ -6907,8 +6917,8 @@ namespace PhaseSpaceRTE
   //                   its first tangential axis; in 3D at the other one = 1/2)
   //   temperature-*.csv  G and T = (G / (4 sigma n^2))^(1/4) along y (= z) = 1/2
   // (axis-parallel coarse cells assumed)
-  template <int dx>
-  void Problem<dx>::probes(const unsigned int cycle) const
+  template <int dx, int ds>
+  void Problem<dx, ds>::probes(const unsigned int cycle) const
   {
     const std::string suffix = tag + "-cycle" + std::to_string(cycle) + ".csv";
     const unsigned    np     = 201;
@@ -7147,8 +7157,8 @@ namespace PhaseSpaceRTE
   // on a 256^2 grid (rte_space_angle_common.h), written by rank 0 to
   // <output>/ray_effect_<tag>.csv and <output>/flux_grid-<tag>-cycle<k>.csv.
   // phi_h(x): descent in the moment mesh (axis-parallel coarse cells assumed)
-  template <int dx>
-  void Problem<dx>::ray_effect_output(const unsigned int cycle) const
+  template <int dx, int ds>
+  void Problem<dx, ds>::ray_effect_output(const unsigned int cycle) const
   {
     std::vector<double> coef;
     compute_moment_coefficients(solution, coef);
@@ -7222,8 +7232,8 @@ namespace PhaseSpaceRTE
   // and the angular faces of the phase-space elements, the number of angular
   // cells at x and the finest spatial size at x;
   // <output>/indicator_grid-<tag>-cycle<k>.csv (rank 0)
-  template <int dx>
-  void Problem<dx>::indicator_grid(const unsigned int cycle) const
+  template <int dx, int ds>
+  void Problem<dx, ds>::indicator_grid(const unsigned int cycle) const
   {
     // with goal_estimate(): also the residual eta^2 and |DWR eta| densities
     const bool             extra = eta_res2.size() == size_t(forest->n_local());
@@ -7272,8 +7282,8 @@ namespace PhaseSpaceRTE
   // the error inside the element's space (not local approximation error:
   // transported / pollution error). All in physical L2^2 of K x S.
   // <output>/split-<tag>-cycle<k>.csv, one row per element (gathered to rank 0).
-  template <int dx>
-  void Problem<dx>::split_output(const unsigned int cycle) const
+  template <int dx, int ds>
+  void Problem<dx, ds>::split_output(const unsigned int cycle) const
   {
     if (!(data.test_case == ProblemData<dx>::Case::searchlight || data.test_case == ProblemData<dx>::Case::source) ||
         data.sigma_s != 0 || !optics.walls.empty() || optics.graded)
@@ -7423,8 +7433,8 @@ namespace PhaseSpaceRTE
   // per cycle: elements and dofs by degree class, and in the near field
   // (spatial centre within r < 0.1 of the centre of the box source /
   // of the unit square); <output>/hp_stats_<tag>.csv
-  template <int dx>
-  void Problem<dx>::hp_stats(const unsigned int cycle) const
+  template <int dx, int ds>
+  void Problem<dx, ds>::hp_stats(const unsigned int cycle) const
   {
     std::map<unsigned int, std::array<double, 4>> by; // code -> elements, dofs, near elements, near dofs
     for (int32_t i = 0; i < forest->n_local(); ++i)
@@ -7479,8 +7489,8 @@ namespace PhaseSpaceRTE
   }
 
 
-  template <int dx>
-  void Problem<dx>::run()
+  template <int dx, int ds>
+  void Problem<dx, ds>::run()
   {
     tag = std::string(dx == 2 ? "4d" : "5d") + "-" + prm.mode;
     if (prm.mode == "solve")
@@ -7635,7 +7645,7 @@ namespace PhaseSpaceRTE
   }
 
 
-  template <int dx>
+  template <int dx, int ds>
   int run_problem(std::map<std::string, std::string> &arg)
   {
     Parameters prm;
@@ -8294,7 +8304,7 @@ namespace PhaseSpaceRTE
     }
     else
       AssertThrow(false, ExcMessage("unknown case " + cs));
-    Problem<dx> problem(data, optics, prm);
+    Problem<dx, ds> problem(data, optics, prm);
     problem.run();
     return 0;
   }
@@ -8342,8 +8352,8 @@ int main(int argc, char **argv)
       arg[a.substr(0, pos)] = a.substr(pos + 1);
     }
     if (arg["dim"] == "3")
-      return PhaseSpaceRTE::run_problem<3>(arg);
-    return PhaseSpaceRTE::run_problem<2>(arg);
+      return PhaseSpaceRTE::run_problem<3, 2>(arg);
+    return PhaseSpaceRTE::run_problem<2, 2>(arg);
   }
   catch (std::exception &exc)
   {
