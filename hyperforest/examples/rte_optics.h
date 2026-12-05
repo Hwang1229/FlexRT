@@ -119,6 +119,17 @@ namespace PhaseSpaceRTE
 
     // data replacing those of ProblemData where set
     std::function<double(const Point<dim> &, double, double, unsigned int)> source; // q(x, phi, mu)
+    // extinction beta(x, phi, mu) replacing the constant ProblemData::beta
+    // (non-graded media; forward solve with jump marking only)
+    std::function<double(const Point<dim> &, double, double, unsigned int)> extinction;
+    // case=ec-slab: write the net loss \int (q - beta I) ds integrated over
+    // ec_bins equal bins in x (exactly, for axis-parallel cells) and in total
+    bool         ec_diagnostics = false;
+    unsigned int ec_bins        = 256;
+    // coefficients with kinks in mu at these values (case=ec-slab): the
+    // angular rule of each cell is split there (exact for piecewise
+    // polynomial data)
+    std::vector<double> mu_breaks;
     std::function<double(const Point<dim> &, double, double, int)> inflow; // g(x, phi, mu, boundary id)
     std::function<double(const Point<dim> &, double, double)>      exact;  // exact intensity
     double inflow_dphi = 0.0; // > 0: sub-cells of this width in phi for the inflow data

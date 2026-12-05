@@ -1,0 +1,376 @@
+N64L1p4: 409600 dofs
+  R_w=0.60 iw= 0: rc=0, 2.8 s, safe_run: peak RSS 1618 MB
+  R_w=0.60 iw= 1: rc=0, 2.4 s, safe_run: peak RSS 1574 MB
+  R_w=0.60 iw= 2: rc=0, 2.4 s, safe_run: peak RSS 1578 MB
+  R_w=0.60 iw= 3: rc=0, 2.4 s, safe_run: peak RSS 1619 MB
+  R_w=0.60 iw= 4: rc=0, 2.4 s, safe_run: peak RSS 1623 MB
+  R_w=0.60 iw= 5: rc=0, 2.4 s, safe_run: peak RSS 1532 MB
+  R_w=0.60 iw= 6: rc=0, 2.4 s, safe_run: peak RSS 1620 MB
+  R_w=0.60 iw= 7: rc=0, 2.4 s, safe_run: peak RSS 1516 MB
+  R_w=0.60 iw= 8: rc=0, 2.4 s, safe_run: peak RSS 1612 MB
+  R_w=0.60 iw= 9: rc=0, 2.4 s, safe_run: peak RSS 1594 MB
+  R_w=0.60 iw=10: rc=0, 2.4 s, safe_run: peak RSS 1582 MB
+  R_w=0.60 iw=11: rc=0, 2.4 s, safe_run: peak RSS 1647 MB
+  R_w=0.60 iw=12: rc=0, 2.4 s, safe_run: peak RSS 1606 MB
+  R_w=0.60 iw=13: rc=0, 2.4 s, safe_run: peak RSS 1588 MB
+  R_w=0.60 iw=14: rc=0, 2.4 s, safe_run: peak RSS 1619 MB
+  R_w=0.60 iw=15: rc=0, 2.4 s, safe_run: peak RSS 1579 MB
+  R_w=0.60 iw=16: rc=0, 2.4 s, safe_run: peak RSS 1559 MB
+  R_w=0.60 iw=17: rc=0, 2.4 s, safe_run: peak RSS 1616 MB
+  R_w=0.60 iw=18: rc=0, 2.4 s, safe_run: peak RSS 1586 MB
+  R_w=0.60 iw=19: rc=0, 2.4 s, safe_run: peak RSS 1579 MB
+  R_w=0.60 iw=20: rc=0, 2.4 s, safe_run: peak RSS 1556 MB
+  R_w=0.60 iw=21: rc=0, 2.4 s, safe_run: peak RSS 1587 MB
+  R_w=0.60 iw=22: rc=0, 2.4 s, safe_run: peak RSS 1595 MB
+  R_w=0.60 iw=23: rc=0, 2.4 s, safe_run: peak RSS 1583 MB
+  R_w=0.60 iw=24: rc=0, 2.4 s, safe_run: peak RSS 1630 MB
+  R_w=0.60 iw=25: rc=0, 2.4 s, safe_run: peak RSS 1591 MB
+  R_w=0.60 iw=26: rc=0, 2.4 s, safe_run: peak RSS 1632 MB
+  R_w=0.60 iw=27: rc=0, 2.4 s, safe_run: peak RSS 1614 MB
+  R_w=0.60 iw=28: rc=0, 2.7 s, safe_run: peak RSS 1586 MB
+  R_w=0.60 iw=29: rc=0, 2.7 s, safe_run: peak RSS 1608 MB
+  R_w=0.60 iw=30: rc=0, 2.8 s, safe_run: peak RSS 1621 MB
+  R_w=0.60 iw=31: rc=0, 2.8 s, safe_run: peak RSS 1645 MB
+  R_w=0.60 iw=32: rc=0, 2.7 s, safe_run: peak RSS 1481 MB
+  R_w=0.60 iw=33: rc=0, 2.7 s, safe_run: peak RSS 1635 MB
+  R_w=0.60 iw=34: rc=0, 2.7 s, safe_run: peak RSS 1642 MB
+  R_w=0.60 iw=35: rc=0, 2.7 s, safe_run: peak RSS 1583 MB
+  R_w=0.60 iw=36: rc=0, 2.8 s, safe_run: peak RSS 1583 MB
+  R_w=0.60 iw=37: rc=0, 2.8 s, safe_run: peak RSS 1644 MB
+  R_w=0.60 iw=38: rc=0, 2.8 s, safe_run: peak RSS 1591 MB
+  R_w=0.60 iw=39: rc=0, 2.4 s, safe_run: peak RSS 1606 MB
+  R_w=0.60 iw=40: rc=0, 2.4 s, safe_run: peak RSS 1599 MB
+  R_w=0.60 iw=41: rc=0, 2.4 s, safe_run: peak RSS 1537 MB
+  R_w=0.60 iw=42: rc=0, 2.4 s, safe_run: peak RSS 1551 MB
+  R_w=0.60 iw=43: rc=0, 2.8 s, safe_run: peak RSS 1653 MB
+  R_w=0.60 iw=44: rc=0, 2.8 s, safe_run: peak RSS 1651 MB
+  R_w=0.60 iw=45: rc=0, 2.4 s, safe_run: peak RSS 1521 MB
+  R_w=0.60 iw=46: rc=0, 2.8 s, safe_run: peak RSS 1620 MB
+  R_w=0.60 iw=47: rc=0, 2.8 s, safe_run: peak RSS 1572 MB
+  R_w=0.80 iw= 0: rc=0, 2.4 s, safe_run: peak RSS 1606 MB
+  R_w=0.80 iw= 1: rc=0, 2.4 s, safe_run: peak RSS 1567 MB
+  R_w=0.80 iw= 2: rc=0, 2.4 s, safe_run: peak RSS 1572 MB
+  R_w=0.80 iw= 3: rc=0, 2.4 s, safe_run: peak RSS 1616 MB
+  R_w=0.80 iw= 4: rc=0, 2.4 s, safe_run: peak RSS 1531 MB
+  R_w=0.80 iw= 5: rc=0, 2.4 s, safe_run: peak RSS 1529 MB
+  R_w=0.80 iw= 6: rc=0, 2.4 s, safe_run: peak RSS 1564 MB
+  R_w=0.80 iw= 7: rc=0, 2.4 s, safe_run: peak RSS 1567 MB
+  R_w=0.80 iw= 8: rc=0, 2.4 s, safe_run: peak RSS 1600 MB
+  R_w=0.80 iw= 9: rc=0, 2.4 s, safe_run: peak RSS 1546 MB
+  R_w=0.80 iw=10: rc=0, 2.4 s, safe_run: peak RSS 1610 MB
+  R_w=0.80 iw=11: rc=0, 2.4 s, safe_run: peak RSS 1615 MB
+  R_w=0.80 iw=13: rc=0, 2.4 s, safe_run: peak RSS 1568 MB
+  R_w=0.80 iw=14: rc=0, 2.4 s, safe_run: peak RSS 1585 MB
+  R_w=0.80 iw=15: rc=0, 2.4 s, safe_run: peak RSS 1617 MB
+  R_w=0.80 iw=17: rc=0, 2.4 s, safe_run: peak RSS 1568 MB
+  R_w=0.80 iw=18: rc=0, 2.4 s, safe_run: peak RSS 1518 MB
+  R_w=0.80 iw=19: rc=0, 2.4 s, safe_run: peak RSS 1490 MB
+  R_w=0.80 iw=21: rc=0, 2.4 s, safe_run: peak RSS 1494 MB
+  R_w=0.80 iw=22: rc=0, 2.4 s, safe_run: peak RSS 1538 MB
+  R_w=0.80 iw=23: rc=0, 2.4 s, safe_run: peak RSS 1545 MB
+  R_w=0.80 iw=25: rc=0, 2.4 s, safe_run: peak RSS 1568 MB
+  R_w=0.80 iw=26: rc=0, 2.7 s, safe_run: peak RSS 1623 MB
+  R_w=0.80 iw=27: rc=0, 2.8 s, safe_run: peak RSS 1636 MB
+  R_w=0.80 iw=29: rc=0, 2.8 s, safe_run: peak RSS 1609 MB
+  R_w=0.80 iw=30: rc=0, 2.7 s, safe_run: peak RSS 1627 MB
+  R_w=0.80 iw=31: rc=0, 2.7 s, safe_run: peak RSS 1603 MB
+  R_w=0.80 iw=33: rc=0, 2.7 s, safe_run: peak RSS 1617 MB
+  R_w=0.80 iw=34: rc=0, 2.8 s, safe_run: peak RSS 1655 MB
+  R_w=0.80 iw=35: rc=0, 2.8 s, safe_run: peak RSS 1573 MB
+  R_w=0.80 iw=37: rc=0, 2.7 s, safe_run: peak RSS 1633 MB
+  R_w=0.80 iw=38: rc=0, 2.8 s, safe_run: peak RSS 1591 MB
+  R_w=0.80 iw=39: rc=0, 2.8 s, safe_run: peak RSS 1620 MB
+  R_w=0.80 iw=41: rc=0, 2.8 s, safe_run: peak RSS 1563 MB
+  R_w=0.80 iw=42: rc=0, 2.4 s, safe_run: peak RSS 1522 MB
+  R_w=0.80 iw=43: rc=0, 2.4 s, safe_run: peak RSS 1536 MB
+  R_w=0.80 iw=45: rc=0, 2.4 s, safe_run: peak RSS 1585 MB
+  R_w=0.80 iw=46: rc=0, 2.4 s, safe_run: peak RSS 1560 MB
+  R_w=0.80 iw=47: rc=0, 2.4 s, safe_run: peak RSS 1492 MB
+  R_w=0.95 iw= 0: rc=0, 2.4 s, safe_run: peak RSS 1595 MB
+  R_w=0.95 iw= 1: rc=0, 2.4 s, safe_run: peak RSS 1511 MB
+  R_w=0.95 iw= 2: rc=0, 2.4 s, safe_run: peak RSS 1558 MB
+  R_w=0.95 iw= 3: rc=0, 2.4 s, safe_run: peak RSS 1538 MB
+  R_w=0.95 iw= 4: rc=0, 2.4 s, safe_run: peak RSS 1525 MB
+  R_w=0.95 iw= 5: rc=0, 2.4 s, safe_run: peak RSS 1585 MB
+  R_w=0.95 iw= 6: rc=0, 2.4 s, safe_run: peak RSS 1553 MB
+  R_w=0.95 iw= 7: rc=0, 2.4 s, safe_run: peak RSS 1554 MB
+  R_w=0.95 iw= 8: rc=0, 2.4 s, safe_run: peak RSS 1582 MB
+  R_w=0.95 iw= 9: rc=0, 2.4 s, safe_run: peak RSS 1505 MB
+  R_w=0.95 iw=10: rc=0, 2.4 s, safe_run: peak RSS 1549 MB
+  R_w=0.95 iw=11: rc=0, 2.4 s, safe_run: peak RSS 1551 MB
+  R_w=0.95 iw=12: rc=0, 2.4 s, safe_run: peak RSS 1482 MB
+  R_w=0.95 iw=13: rc=0, 2.4 s, safe_run: peak RSS 1539 MB
+  R_w=0.95 iw=14: rc=0, 2.4 s, safe_run: peak RSS 1572 MB
+  R_w=0.95 iw=15: rc=0, 2.4 s, safe_run: peak RSS 1529 MB
+  R_w=0.95 iw=16: rc=0, 2.4 s, safe_run: peak RSS 1567 MB
+  R_w=0.95 iw=17: rc=0, 2.4 s, safe_run: peak RSS 1574 MB
+  R_w=0.95 iw=18: rc=0, 2.4 s, safe_run: peak RSS 1542 MB
+  R_w=0.95 iw=19: rc=0, 2.4 s, safe_run: peak RSS 1562 MB
+  R_w=0.95 iw=20: rc=0, 2.4 s, safe_run: peak RSS 1583 MB
+  R_w=0.95 iw=21: rc=0, 2.4 s, safe_run: peak RSS 1551 MB
+  R_w=0.95 iw=22: rc=0, 2.4 s, safe_run: peak RSS 1517 MB
+  R_w=0.95 iw=23: rc=0, 2.4 s, safe_run: peak RSS 1488 MB
+  R_w=0.95 iw=24: rc=0, 2.4 s, safe_run: peak RSS 1632 MB
+  R_w=0.95 iw=25: rc=0, 2.4 s, safe_run: peak RSS 1587 MB
+  R_w=0.95 iw=26: rc=0, 2.7 s, safe_run: peak RSS 1580 MB
+  R_w=0.95 iw=27: rc=0, 2.7 s, safe_run: peak RSS 1609 MB
+  R_w=0.95 iw=28: rc=0, 2.7 s, safe_run: peak RSS 1566 MB
+  R_w=0.95 iw=29: rc=0, 2.8 s, safe_run: peak RSS 1600 MB
+  R_w=0.95 iw=30: rc=0, 2.7 s, safe_run: peak RSS 1549 MB
+  R_w=0.95 iw=31: rc=0, 3.1 s, safe_run: peak RSS 1665 MB
+  R_w=0.95 iw=32: rc=0, 3.1 s, safe_run: peak RSS 1646 MB
+  R_w=0.95 iw=33: rc=0, 3.1 s, safe_run: peak RSS 1651 MB
+  R_w=0.95 iw=34: rc=0, 2.8 s, safe_run: peak RSS 1628 MB
+  R_w=0.95 iw=35: rc=0, 2.7 s, safe_run: peak RSS 1560 MB
+  R_w=0.95 iw=36: rc=0, 2.7 s, safe_run: peak RSS 1614 MB
+  R_w=0.95 iw=37: rc=0, 2.7 s, safe_run: peak RSS 1548 MB
+  R_w=0.95 iw=38: rc=0, 2.7 s, safe_run: peak RSS 1581 MB
+  R_w=0.95 iw=39: rc=0, 2.8 s, safe_run: peak RSS 1607 MB
+  R_w=0.95 iw=40: rc=0, 2.7 s, safe_run: peak RSS 1634 MB
+  R_w=0.95 iw=41: rc=0, 2.8 s, safe_run: peak RSS 1577 MB
+  R_w=0.95 iw=42: rc=0, 2.8 s, safe_run: peak RSS 1564 MB
+  R_w=0.95 iw=43: rc=0, 2.8 s, safe_run: peak RSS 1511 MB
+  R_w=0.95 iw=44: rc=0, 2.4 s, safe_run: peak RSS 1549 MB
+  R_w=0.95 iw=45: rc=0, 2.7 s, safe_run: peak RSS 1582 MB
+  R_w=0.95 iw=46: rc=0, 2.8 s, safe_run: peak RSS 1608 MB
+  R_w=0.95 iw=47: rc=0, 2.8 s, safe_run: peak RSS 1607 MB
+  R_w=0.00 iw= 0: rc=0, 2.4 s, safe_run: peak RSS 1621 MB
+  R_w=0.00 iw= 1: rc=0, 2.4 s, safe_run: peak RSS 1643 MB
+  R_w=0.00 iw= 2: rc=0, 2.4 s, safe_run: peak RSS 1635 MB
+  R_w=0.00 iw= 3: rc=0, 2.4 s, safe_run: peak RSS 1638 MB
+  R_w=0.00 iw= 4: rc=0, 2.4 s, safe_run: peak RSS 1576 MB
+  R_w=0.00 iw= 5: rc=0, 2.4 s, safe_run: peak RSS 1597 MB
+  R_w=0.00 iw= 6: rc=0, 2.4 s, safe_run: peak RSS 1574 MB
+  R_w=0.00 iw= 7: rc=0, 2.4 s, safe_run: peak RSS 1001 MB
+  R_w=0.00 iw= 8: rc=0, 2.4 s, safe_run: peak RSS 1611 MB
+  R_w=0.00 iw= 9: rc=0, 2.4 s, safe_run: peak RSS 1549 MB
+  R_w=0.00 iw=10: rc=0, 2.4 s, safe_run: peak RSS 1608 MB
+  R_w=0.00 iw=11: rc=0, 2.4 s, safe_run: peak RSS 1573 MB
+  R_w=0.00 iw=12: rc=0, 2.4 s, safe_run: peak RSS 1572 MB
+  R_w=0.00 iw=13: rc=0, 2.4 s, safe_run: peak RSS 1614 MB
+  R_w=0.00 iw=14: rc=0, 2.4 s, safe_run: peak RSS 1630 MB
+  R_w=0.00 iw=15: rc=0, 2.4 s, safe_run: peak RSS 1606 MB
+  R_w=0.00 iw=16: rc=0, 2.4 s, safe_run: peak RSS 1624 MB
+  R_w=0.00 iw=17: rc=0, 2.4 s, safe_run: peak RSS 1635 MB
+  R_w=0.00 iw=18: rc=0, 2.4 s, safe_run: peak RSS 1543 MB
+  R_w=0.00 iw=19: rc=0, 2.4 s, safe_run: peak RSS 1537 MB
+  R_w=0.00 iw=20: rc=0, 2.4 s, safe_run: peak RSS 1613 MB
+  R_w=0.00 iw=21: rc=0, 2.4 s, safe_run: peak RSS 1617 MB
+  R_w=0.00 iw=22: rc=0, 2.4 s, safe_run: peak RSS 1640 MB
+  R_w=0.00 iw=23: rc=0, 2.4 s, safe_run: peak RSS 1620 MB
+  R_w=0.00 iw=24: rc=0, 2.4 s, safe_run: peak RSS 1612 MB
+  R_w=0.00 iw=25: rc=0, 2.4 s, safe_run: peak RSS 1626 MB
+  R_w=0.00 iw=26: rc=0, 2.4 s, safe_run: peak RSS 1638 MB
+  R_w=0.00 iw=27: rc=0, 2.4 s, safe_run: peak RSS 1639 MB
+  R_w=0.00 iw=28: rc=0, 2.4 s, safe_run: peak RSS 1576 MB
+  R_w=0.00 iw=29: rc=0, 2.4 s, safe_run: peak RSS 1604 MB
+  R_w=0.00 iw=30: rc=0, 2.4 s, safe_run: peak RSS 1620 MB
+  R_w=0.00 iw=31: rc=0, 2.4 s, safe_run: peak RSS 1620 MB
+  R_w=0.00 iw=32: rc=0, 2.4 s, safe_run: peak RSS 1599 MB
+  R_w=0.00 iw=33: rc=0, 2.4 s, safe_run: peak RSS 1592 MB
+  R_w=0.00 iw=34: rc=0, 2.4 s, safe_run: peak RSS 1604 MB
+  R_w=0.00 iw=35: rc=0, 2.4 s, safe_run: peak RSS 1612 MB
+  R_w=0.00 iw=36: rc=0, 2.4 s, safe_run: peak RSS 1585 MB
+  R_w=0.00 iw=37: rc=0, 2.5 s, safe_run: peak RSS 1231 MB
+  R_w=0.00 iw=38: rc=0, 2.4 s, safe_run: peak RSS 1598 MB
+  R_w=0.00 iw=39: rc=0, 2.4 s, safe_run: peak RSS 1606 MB
+  R_w=0.00 iw=40: rc=0, 2.4 s, safe_run: peak RSS 1588 MB
+  R_w=0.00 iw=41: rc=0, 2.4 s, safe_run: peak RSS 1592 MB
+  R_w=0.00 iw=42: rc=0, 2.4 s, safe_run: peak RSS 1618 MB
+  R_w=0.00 iw=43: rc=0, 2.4 s, safe_run: peak RSS 1618 MB
+  R_w=0.00 iw=44: rc=0, 2.4 s, safe_run: peak RSS 1562 MB
+  R_w=0.00 iw=45: rc=0, 2.5 s, safe_run: peak RSS 1572 MB
+  R_w=0.00 iw=46: rc=0, 2.4 s, safe_run: peak RSS 2337 MB
+  R_w=0.00 iw=47: rc=0, 2.5 s, safe_run: peak RSS 2552 MB
+  R_w=0.30 iw= 0: rc=0, 2.8 s, safe_run: peak RSS 2469 MB
+  R_w=0.30 iw= 1: rc=0, 2.8 s, safe_run: peak RSS 2462 MB
+  R_w=0.30 iw= 2: rc=0, 2.8 s, safe_run: peak RSS 2568 MB
+  R_w=0.30 iw= 3: rc=0, 2.5 s, safe_run: peak RSS 2517 MB
+  R_w=0.30 iw= 4: rc=0, 2.5 s, safe_run: peak RSS 2542 MB
+  R_w=0.30 iw= 5: rc=0, 2.8 s, safe_run: peak RSS 2561 MB
+  R_w=0.30 iw= 6: rc=0, 2.8 s, safe_run: peak RSS 2543 MB
+  R_w=0.30 iw= 7: rc=0, 2.9 s, safe_run: peak RSS 2604 MB
+  R_w=0.30 iw= 8: rc=0, 2.8 s, safe_run: peak RSS 2589 MB
+  R_w=0.30 iw= 9: rc=0, 2.9 s, safe_run: peak RSS 2593 MB
+  R_w=0.30 iw=10: rc=0, 2.5 s, safe_run: peak RSS 2501 MB
+  R_w=0.30 iw=11: rc=0, 2.8 s, safe_run: peak RSS 2668 MB
+  R_w=0.30 iw=12: rc=0, 2.8 s, safe_run: peak RSS 2704 MB
+  R_w=0.30 iw=13: rc=0, 2.8 s, safe_run: peak RSS 2442 MB
+  R_w=0.30 iw=14: rc=0, 2.9 s, safe_run: peak RSS 2932 MB
+  R_w=0.30 iw=15: rc=0, 2.9 s, safe_run: peak RSS 2839 MB
+  R_w=0.30 iw=16: rc=0, 2.9 s, safe_run: peak RSS 2728 MB
+  R_w=0.30 iw=17: rc=0, 2.9 s, safe_run: peak RSS 2723 MB
+  R_w=0.30 iw=18: rc=0, 2.8 s, safe_run: peak RSS 2478 MB
+  R_w=0.30 iw=19: rc=0, 2.9 s, safe_run: peak RSS 1945 MB
+  R_w=0.30 iw=20: rc=0, 2.9 s, safe_run: peak RSS 2549 MB
+  R_w=0.30 iw=21: rc=0, 2.9 s, safe_run: peak RSS 2808 MB
+  R_w=0.30 iw=22: rc=0, 3.2 s, safe_run: peak RSS 2183 MB
+  R_w=0.30 iw=23: rc=0, 2.9 s, safe_run: peak RSS 2608 MB
+  R_w=0.30 iw=24: rc=0, 2.9 s, safe_run: peak RSS 2806 MB
+  R_w=0.30 iw=25: rc=0, 2.9 s, safe_run: peak RSS 2755 MB
+  R_w=0.30 iw=26: rc=0, 2.9 s, safe_run: peak RSS 2818 MB
+  R_w=0.30 iw=27: rc=0, 2.9 s, safe_run: peak RSS 3215 MB
+  R_w=0.30 iw=28: rc=0, 2.9 s, safe_run: peak RSS 3149 MB
+  R_w=0.30 iw=29: rc=0, 2.8 s, safe_run: peak RSS 2781 MB
+  R_w=0.30 iw=30: rc=0, 2.9 s, safe_run: peak RSS 2481 MB
+  R_w=0.30 iw=31: rc=0, 2.9 s, safe_run: peak RSS 2444 MB
+  R_w=0.30 iw=32: rc=0, 3.3 s, safe_run: peak RSS 2148 MB
+  R_w=0.30 iw=33: rc=0, 3.2 s, safe_run: peak RSS 3005 MB
+  R_w=0.30 iw=34: rc=0, 2.8 s, safe_run: peak RSS 3213 MB
+  R_w=0.30 iw=35: rc=0, 2.8 s, safe_run: peak RSS 2605 MB
+  R_w=0.30 iw=36: rc=0, 2.9 s, safe_run: peak RSS 2696 MB
+  R_w=0.30 iw=37: rc=0, 2.8 s, safe_run: peak RSS 2752 MB
+  R_w=0.30 iw=38: rc=0, 3.2 s, safe_run: peak RSS 2966 MB
+  R_w=0.30 iw=39: rc=0, 2.9 s, safe_run: peak RSS 3238 MB
+  R_w=0.30 iw=40: rc=0, 2.9 s, safe_run: peak RSS 3331 MB
+  R_w=0.30 iw=41: rc=0, 2.9 s, safe_run: peak RSS 2732 MB
+  R_w=0.30 iw=42: rc=0, 3.2 s, safe_run: peak RSS 2417 MB
+  R_w=0.30 iw=43: rc=0, 2.9 s, safe_run: peak RSS 2584 MB
+  R_w=0.30 iw=44: rc=0, 2.8 s, safe_run: peak RSS 2563 MB
+  R_w=0.30 iw=45: rc=0, 2.9 s, safe_run: peak RSS 2528 MB
+  R_w=0.30 iw=46: rc=0, 2.8 s, safe_run: peak RSS 2529 MB
+  R_w=0.30 iw=47: rc=0, 2.9 s, safe_run: peak RSS 2468 MB
+  R_w=0.50 iw= 0: rc=0, 2.9 s, safe_run: peak RSS 2555 MB
+  R_w=0.50 iw= 1: rc=0, 2.9 s, safe_run: peak RSS 2556 MB
+  R_w=0.50 iw= 2: rc=0, 3.0 s, safe_run: peak RSS 2119 MB
+  R_w=0.50 iw= 3: rc=0, 3.0 s, safe_run: peak RSS 2385 MB
+  R_w=0.50 iw= 4: rc=0, 3.0 s, safe_run: peak RSS 2468 MB
+  R_w=0.50 iw= 5: rc=0, 2.9 s, safe_run: peak RSS 2541 MB
+  R_w=0.50 iw= 6: rc=0, 2.9 s, safe_run: peak RSS 2605 MB
+  R_w=0.50 iw= 7: rc=0, 2.9 s, safe_run: peak RSS 2345 MB
+  R_w=0.50 iw= 8: rc=0, 2.9 s, safe_run: peak RSS 2656 MB
+  R_w=0.50 iw= 9: rc=0, 2.9 s, safe_run: peak RSS 2514 MB
+  R_w=0.50 iw=10: rc=0, 3.0 s, safe_run: peak RSS 2225 MB
+  R_w=0.50 iw=11: rc=0, 2.9 s, safe_run: peak RSS 2312 MB
+  R_w=0.50 iw=12: rc=0, 2.9 s, safe_run: peak RSS 2721 MB
+  R_w=0.50 iw=13: rc=0, 2.9 s, safe_run: peak RSS 2609 MB
+  R_w=0.50 iw=14: rc=0, 2.9 s, safe_run: peak RSS 2620 MB
+  R_w=0.50 iw=15: rc=0, 2.9 s, safe_run: peak RSS 2681 MB
+  R_w=0.50 iw=16: rc=0, 3.0 s, safe_run: peak RSS 1796 MB
+  R_w=0.50 iw=17: rc=0, 2.9 s, safe_run: peak RSS 2368 MB
+  R_w=0.50 iw=18: rc=0, 2.9 s, safe_run: peak RSS 2642 MB
+  R_w=0.50 iw=19: rc=0, 2.9 s, safe_run: peak RSS 2688 MB
+  R_w=0.50 iw=20: rc=0, 2.8 s, safe_run: peak RSS 2756 MB
+  R_w=0.50 iw=21: rc=0, 2.9 s, safe_run: peak RSS 2811 MB
+  R_w=0.50 iw=22: rc=0, 2.8 s, safe_run: peak RSS 2751 MB
+  R_w=0.50 iw=23: rc=0, 2.8 s, safe_run: peak RSS 2693 MB
+  R_w=0.50 iw=24: rc=0, 2.8 s, safe_run: peak RSS 2690 MB
+  R_w=0.50 iw=25: rc=0, 2.8 s, safe_run: peak RSS 2728 MB
+  R_w=0.50 iw=26: rc=0, 2.8 s, safe_run: peak RSS 2716 MB
+  R_w=0.50 iw=27: rc=0, 2.9 s, safe_run: peak RSS 2722 MB
+  R_w=0.50 iw=28: rc=0, 3.2 s, safe_run: peak RSS 2687 MB
+  R_w=0.50 iw=29: rc=0, 2.8 s, safe_run: peak RSS 2664 MB
+  R_w=0.50 iw=30: rc=0, 3.2 s, safe_run: peak RSS 2742 MB
+  R_w=0.50 iw=31: rc=0, 2.9 s, safe_run: peak RSS 2476 MB
+  R_w=0.50 iw=32: rc=0, 3.2 s, safe_run: peak RSS 2942 MB
+  R_w=0.50 iw=33: rc=0, 2.8 s, safe_run: peak RSS 3094 MB
+  R_w=0.50 iw=34: rc=0, 2.8 s, safe_run: peak RSS 3002 MB
+  R_w=0.50 iw=35: rc=0, 2.8 s, safe_run: peak RSS 2644 MB
+  R_w=0.50 iw=36: rc=0, 2.8 s, safe_run: peak RSS 2545 MB
+  R_w=0.50 iw=37: rc=0, 3.2 s, safe_run: peak RSS 2548 MB
+  R_w=0.50 iw=38: rc=0, 2.8 s, safe_run: peak RSS 2510 MB
+  R_w=0.50 iw=39: rc=0, 2.8 s, safe_run: peak RSS 2542 MB
+  R_w=0.50 iw=40: rc=0, 2.8 s, safe_run: peak RSS 2598 MB
+  R_w=0.50 iw=41: rc=0, 2.8 s, safe_run: peak RSS 2647 MB
+  R_w=0.50 iw=42: rc=0, 2.8 s, safe_run: peak RSS 2711 MB
+  R_w=0.50 iw=43: rc=0, 2.8 s, safe_run: peak RSS 3166 MB
+  R_w=0.50 iw=44: rc=0, 2.8 s, safe_run: peak RSS 3182 MB
+  R_w=0.50 iw=45: rc=0, 2.8 s, safe_run: peak RSS 3184 MB
+  R_w=0.50 iw=46: rc=0, 2.8 s, safe_run: peak RSS 3194 MB
+  R_w=0.50 iw=47: rc=0, 2.8 s, safe_run: peak RSS 2926 MB
+  R_w=0.70 iw= 0: rc=0, 2.8 s, safe_run: peak RSS 2650 MB
+  R_w=0.70 iw= 1: rc=0, 2.8 s, safe_run: peak RSS 2691 MB
+  R_w=0.70 iw= 2: rc=0, 2.9 s, safe_run: peak RSS 2654 MB
+  R_w=0.70 iw= 3: rc=0, 2.4 s, safe_run: peak RSS 1552 MB
+  R_w=0.70 iw= 4: rc=0, 2.4 s, safe_run: peak RSS 1593 MB
+  R_w=0.70 iw= 5: rc=0, 2.4 s, safe_run: peak RSS 1625 MB
+  R_w=0.70 iw= 6: rc=0, 2.4 s, safe_run: peak RSS 1598 MB
+  R_w=0.70 iw= 7: rc=0, 2.4 s, safe_run: peak RSS 1571 MB
+  R_w=0.70 iw= 8: rc=0, 2.4 s, safe_run: peak RSS 1597 MB
+  R_w=0.70 iw= 9: rc=0, 2.4 s, safe_run: peak RSS 1622 MB
+  R_w=0.70 iw=10: rc=0, 2.4 s, safe_run: peak RSS 1582 MB
+  R_w=0.70 iw=11: rc=0, 2.4 s, safe_run: peak RSS 1563 MB
+  R_w=0.70 iw=12: rc=0, 2.4 s, safe_run: peak RSS 1634 MB
+  R_w=0.70 iw=13: rc=0, 2.4 s, safe_run: peak RSS 1566 MB
+  R_w=0.70 iw=14: rc=0, 2.4 s, safe_run: peak RSS 1618 MB
+  R_w=0.70 iw=15: rc=0, 2.4 s, safe_run: peak RSS 1572 MB
+  R_w=0.70 iw=16: rc=0, 2.4 s, safe_run: peak RSS 1615 MB
+  R_w=0.70 iw=17: rc=0, 2.4 s, safe_run: peak RSS 1594 MB
+  R_w=0.70 iw=18: rc=0, 2.4 s, safe_run: peak RSS 1620 MB
+  R_w=0.70 iw=19: rc=0, 2.4 s, safe_run: peak RSS 1591 MB
+  R_w=0.70 iw=20: rc=0, 2.4 s, safe_run: peak RSS 1602 MB
+  R_w=0.70 iw=21: rc=0, 2.4 s, safe_run: peak RSS 1582 MB
+  R_w=0.70 iw=22: rc=0, 2.4 s, safe_run: peak RSS 1603 MB
+  R_w=0.70 iw=23: rc=0, 2.4 s, safe_run: peak RSS 1597 MB
+  R_w=0.70 iw=24: rc=0, 2.4 s, safe_run: peak RSS 1594 MB
+  R_w=0.70 iw=25: rc=0, 2.4 s, safe_run: peak RSS 1593 MB
+  R_w=0.70 iw=26: rc=0, 2.4 s, safe_run: peak RSS 1615 MB
+  R_w=0.70 iw=27: rc=0, 2.7 s, safe_run: peak RSS 1593 MB
+  R_w=0.70 iw=28: rc=0, 2.7 s, safe_run: peak RSS 1627 MB
+  R_w=0.70 iw=29: rc=0, 2.7 s, safe_run: peak RSS 1650 MB
+  R_w=0.70 iw=30: rc=0, 2.7 s, safe_run: peak RSS 1612 MB
+  R_w=0.70 iw=31: rc=0, 2.7 s, safe_run: peak RSS 1638 MB
+  R_w=0.70 iw=32: rc=0, 2.7 s, safe_run: peak RSS 1640 MB
+  R_w=0.70 iw=33: rc=0, 2.7 s, safe_run: peak RSS 1657 MB
+  R_w=0.70 iw=34: rc=0, 2.7 s, safe_run: peak RSS 1647 MB
+  R_w=0.70 iw=35: rc=0, 2.7 s, safe_run: peak RSS 1555 MB
+  R_w=0.70 iw=36: rc=0, 2.7 s, safe_run: peak RSS 1511 MB
+  R_w=0.70 iw=37: rc=0, 2.7 s, safe_run: peak RSS 1539 MB
+  R_w=0.70 iw=38: rc=0, 2.4 s, safe_run: peak RSS 1538 MB
+  R_w=0.70 iw=39: rc=0, 2.4 s, safe_run: peak RSS 1531 MB
+  R_w=0.70 iw=40: rc=0, 2.4 s, safe_run: peak RSS 1634 MB
+  R_w=0.70 iw=41: rc=0, 2.4 s, safe_run: peak RSS 1608 MB
+  R_w=0.70 iw=42: rc=0, 2.4 s, safe_run: peak RSS 1600 MB
+  R_w=0.70 iw=43: rc=0, 2.4 s, safe_run: peak RSS 1569 MB
+  R_w=0.70 iw=44: rc=0, 2.4 s, safe_run: peak RSS 1540 MB
+  R_w=0.70 iw=45: rc=0, 2.4 s, safe_run: peak RSS 1547 MB
+  R_w=0.70 iw=46: rc=0, 2.4 s, safe_run: peak RSS 1556 MB
+  R_w=0.70 iw=47: rc=0, 2.4 s, safe_run: peak RSS 1517 MB
+  R_w=0.85 iw= 0: rc=0, 2.4 s, safe_run: peak RSS 1562 MB
+  R_w=0.85 iw= 1: rc=0, 2.4 s, safe_run: peak RSS 1578 MB
+  R_w=0.85 iw= 2: rc=0, 2.4 s, safe_run: peak RSS 1581 MB
+  R_w=0.85 iw= 3: rc=0, 2.4 s, safe_run: peak RSS 1502 MB
+  R_w=0.85 iw= 4: rc=0, 2.4 s, safe_run: peak RSS 1563 MB
+  R_w=0.85 iw= 5: rc=0, 2.4 s, safe_run: peak RSS 1580 MB
+  R_w=0.85 iw= 6: rc=0, 2.4 s, safe_run: peak RSS 1604 MB
+  R_w=0.85 iw= 7: rc=0, 2.4 s, safe_run: peak RSS 1599 MB
+  R_w=0.85 iw= 8: rc=0, 2.4 s, safe_run: peak RSS 1569 MB
+  R_w=0.85 iw= 9: rc=0, 2.4 s, safe_run: peak RSS 1608 MB
+  R_w=0.85 iw=10: rc=0, 2.4 s, safe_run: peak RSS 1572 MB
+  R_w=0.85 iw=11: rc=0, 2.4 s, safe_run: peak RSS 1557 MB
+  R_w=0.85 iw=12: rc=0, 2.4 s, safe_run: peak RSS 1559 MB
+  R_w=0.85 iw=13: rc=0, 2.4 s, safe_run: peak RSS 1614 MB
+  R_w=0.85 iw=14: rc=0, 2.4 s, safe_run: peak RSS 1556 MB
+  R_w=0.85 iw=15: rc=0, 2.4 s, safe_run: peak RSS 1520 MB
+  R_w=0.85 iw=16: rc=0, 2.4 s, safe_run: peak RSS 1567 MB
+  R_w=0.85 iw=17: rc=0, 2.4 s, safe_run: peak RSS 1531 MB
+  R_w=0.85 iw=18: rc=0, 2.4 s, safe_run: peak RSS 1575 MB
+  R_w=0.85 iw=19: rc=0, 2.4 s, safe_run: peak RSS 1578 MB
+  R_w=0.85 iw=20: rc=0, 2.4 s, safe_run: peak RSS 1612 MB
+  R_w=0.85 iw=21: rc=0, 2.4 s, safe_run: peak RSS 1581 MB
+  R_w=0.85 iw=22: rc=0, 2.4 s, safe_run: peak RSS 1528 MB
+  R_w=0.85 iw=23: rc=0, 2.4 s, safe_run: peak RSS 1556 MB
+  R_w=0.85 iw=24: rc=0, 2.4 s, safe_run: peak RSS 1546 MB
+  R_w=0.85 iw=25: rc=0, 2.4 s, safe_run: peak RSS 1555 MB
+  R_w=0.85 iw=26: rc=0, 2.7 s, safe_run: peak RSS 1554 MB
+  R_w=0.85 iw=27: rc=0, 2.7 s, safe_run: peak RSS 1534 MB
+  R_w=0.85 iw=28: rc=0, 2.8 s, safe_run: peak RSS 1503 MB
+  R_w=0.85 iw=29: rc=0, 2.8 s, safe_run: peak RSS 1525 MB
+  R_w=0.85 iw=30: rc=0, 2.7 s, safe_run: peak RSS 1652 MB
+  R_w=0.85 iw=31: rc=0, 2.7 s, safe_run: peak RSS 1670 MB
+  R_w=0.85 iw=32: rc=0, 2.7 s, safe_run: peak RSS 1661 MB
+  R_w=0.85 iw=33: rc=0, 2.7 s, safe_run: peak RSS 1661 MB
+  R_w=0.85 iw=34: rc=0, 2.7 s, safe_run: peak RSS 1639 MB
+  R_w=0.85 iw=35: rc=0, 2.7 s, safe_run: peak RSS 1659 MB
+  R_w=0.85 iw=36: rc=0, 2.7 s, safe_run: peak RSS 1623 MB
+  R_w=0.85 iw=37: rc=0, 2.7 s, safe_run: peak RSS 1651 MB
+  R_w=0.85 iw=38: rc=0, 2.7 s, safe_run: peak RSS 1635 MB
+  R_w=0.85 iw=39: rc=0, 2.7 s, safe_run: peak RSS 1632 MB
+  R_w=0.85 iw=40: rc=0, 2.7 s, safe_run: peak RSS 1617 MB
+  R_w=0.85 iw=41: rc=0, 2.4 s, safe_run: peak RSS 1611 MB
+  R_w=0.85 iw=42: rc=0, 2.4 s, safe_run: peak RSS 1620 MB
+  R_w=0.85 iw=43: rc=0, 2.4 s, safe_run: peak RSS 1626 MB
+  R_w=0.85 iw=44: rc=0, 2.4 s, safe_run: peak RSS 1628 MB
+  R_w=0.85 iw=45: rc=0, 2.4 s, safe_run: peak RSS 1623 MB
+  R_w=0.85 iw=46: rc=0, 2.7 s, safe_run: peak RSS 1346 MB
+  R_w=0.85 iw=47: rc=0, 2.4 s, safe_run: peak RSS 1605 MB

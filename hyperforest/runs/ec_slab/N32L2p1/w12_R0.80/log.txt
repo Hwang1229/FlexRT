@@ -1,0 +1,18 @@
+/Users/hang/Documents/Adaptive-rte/hyperforest/runs/estimators/safe_run.sh mpirun -np 4 /Users/hang/Documents/Adaptive-rte/hyperforest/build-release/rte_phase_space case=ec-slab ec=/Users/hang/Documents/Adaptive-rte/hyperforest/runs/ec_slab/tables/w12.txt walls=0:s0.8,1:s0.8,2:s1,3:s1 mesh=layers:32 uniform=1 level=2 max_level=2 cycles=1 px=1 ps=1 output=/Users/hang/Documents/Adaptive-rte/hyperforest/runs/ec_slab/N32L2p1/w12_R0.80 vtk=0
+2D space x 2D angle on hyperforest<4>: 128 trees (32 spatial x 4 angular), 4 MPI ranks, case solve/ec-slab, sigma_s = 0, 1 moments
+cycle   elements        dofs  maxlev  balance  GMRES  lagged  moment-nodes   phi_L2_rel     I_L2_rel  max_nodal_err   time[s]
+    0      32768      524288       2        -      5    4224           672    0.000e+00    0.000e+00      0.000e+00    0.1981
+      ec-slab: net loss 0.00016874792, wall outflow 0.00016872111 (ratio 0.99984111)
+
++------------------------------+------------------+------------+------------------+
+| Total wallclock time elapsed |    0.2964s     1 |    0.2965s |    0.2969s     0 |
+|                              |                  |                               |
+| Section          | no. calls |   min time  rank |   avg time |   max time  rank |
++------------------------------+------------------+------------+------------------+
+| assemble         |         1 |     0.151s     0 |     0.151s |     0.151s     0 |
+| setup            |         1 |    0.0553s     0 |    0.0553s |    0.0553s     0 |
+| solve            |         1 |   0.03604s     0 |   0.03604s |   0.03604s     0 |
+| sweep schedule   |         1 |   0.01097s     0 |   0.01097s |   0.01097s     0 |
++------------------------------+------------------+------------+------------------+
+transport sweeps (5): 0.0249 s avg, 0.0251 s max per rank, of which waiting for upstream ranks 0.0065 s avg, 0.00795 s max
+safe_run: peak RSS 572 MB

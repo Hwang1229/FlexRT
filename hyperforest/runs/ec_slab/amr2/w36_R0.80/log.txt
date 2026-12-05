@@ -1,0 +1,31 @@
+/Users/hang/Documents/Adaptive-rte/hyperforest/runs/estimators/safe_run.sh mpirun -np 4 /Users/hang/Documents/Adaptive-rte/hyperforest/build-release/rte_phase_space case=ec-slab ec=/Users/hang/Documents/Adaptive-rte/hyperforest/runs/ec_slab/tables/w36.txt walls=0:s0.8,1:s0.8,2:s1,3:s1 mesh=layers:64 level=1 px=1 ps=2 output=/Users/hang/Documents/Adaptive-rte/hyperforest/runs/ec_slab/amr2/w36_R0.80 vtk=0 coarse=mirror uniform=0 cycles=8 max_level=6 max_dofs=1e+06
+2D space x 2D angle on hyperforest<4>: 256 trees (64 spatial x 4 angular), 4 MPI ranks, case solve/ec-slab, sigma_s = 0, 1 moments
+cycle   elements        dofs  maxlev  balance  GMRES  lagged  moment-nodes   phi_L2_rel     I_L2_rel  max_nodal_err   time[s]
+    0       4096      147456       1        -      1    1040           320    0.000e+00    0.000e+00      0.000e+00    0.1994
+      coarse space: 2048 boxes, 36864 dofs, setup 0.0382 s, 1 solves, 12 inner iterations
+      ec-slab: net loss 1.9475576, wall outflow 1.947513 (ratio 0.9999771)
+    1       8191      294876       2        -     41    1544           868    0.000e+00    0.000e+00      0.000e+00     2.697
+      coarse space: 3000 boxes, 54000 dofs, setup 0.0878 s, 41 solves, 490 inner iterations
+      ec-slab: net loss 1.9475574, wall outflow 1.9475128 (ratio 0.99997711)
+    2      16381      589716       2        -     73    2519          1144    0.000e+00    0.000e+00      0.000e+00     13.63
+      coarse space: 4911 boxes, 88398 dofs, setup 0.128 s, 73 solves, 1561 inner iterations
+      ec-slab: net loss 1.9474271, wall outflow 1.9473825 (ratio 0.99997711)
+      stop: the next cycle would exceed max_dofs = 1000000
+
++------------------------------------------+------------------+------------+------------------+
+| Total wallclock time elapsed             |     13.77s     3 |     13.77s |     13.77s     0 |
+|                                          |                  |                               |
+| Section                      | no. calls |   min time  rank |   avg time |   max time  rank |
++------------------------------------------+------------------+------------+------------------+
+| assemble                     |         3 |    0.6762s     0 |    0.6762s |    0.6762s     0 |
+| coarse space                 |         3 |    0.2538s     0 |    0.2538s |    0.2538s     0 |
+| estimate                     |         3 |   0.09824s     0 |   0.09824s |   0.09824s     0 |
+| refine: adapt + balance      |         2 |  0.004889s     0 |  0.004889s |  0.004889s     0 |
+| refine: mark                 |         2 | 0.0004503s     0 | 0.0004503s | 0.0004503s     0 |
+| refine: transfer + partition |         2 |  0.004545s     0 |  0.004545s |  0.004545s     0 |
+| setup                        |         3 |    0.1178s     0 |    0.1178s |    0.1178s     0 |
+| solve                        |         3 |     12.73s     0 |     12.73s |     12.73s     0 |
+| sweep schedule               |         3 |   0.01857s     0 |   0.01857s |   0.01857s     0 |
++------------------------------------------+------------------+------------+------------------+
+transport sweeps (115): 1.32 s avg, 1.32 s max per rank, of which waiting for upstream ranks 0.758 s avg, 0.788 s max
+safe_run: peak RSS 2201 MB

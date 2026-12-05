@@ -1,0 +1,2 @@
+cycle,elements,dofs,max_level,gmres,phi_err_rel,I_err_rel,max_err,time,phi_err_fine
+0,32768,524288,2,188,0,0,0,2.09961,0

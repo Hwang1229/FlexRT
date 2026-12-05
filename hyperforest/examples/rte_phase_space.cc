@@ -1043,7 +1043,26 @@ namespace PhaseSpaceRTE
       // cells touching mu = +-1 are integrated in theta (mu = cos theta),
       // where d mu / sqrt(1 - mu^2) = d theta is smooth.
       A.polar = optics.graded && (hi[1] >= 1.0 - 1e-12 || lo[1] <= -1.0 + 1e-12);
-      if (!A.polar)
+      std::vector<double> cuts{0.0}; // pieces of [lo, hi] in mu between the breaks
+      for (const double m : optics.mu_breaks)
+        if (m > lo[1] + 1e-12 * hmu && m < hi[1] - 1e-12 * hmu)
+          cuts.push_back((m - lo[1]) / hmu);
+      cuts.push_back(1.0);
+      if (!A.polar && cuts.size() > 2)
+      {
+        const QGauss<1>       g(nqs);
+        std::vector<Point<2>> pts;
+        std::vector<double>   wts;
+        for (size_t p = 0; p + 1 < cuts.size(); ++p)
+          for (unsigned int b = 0; b < nqs; ++b)
+            for (unsigned int a = 0; a < nqs; ++a)
+            {
+              pts.emplace_back(g.point(a)[0], cuts[p] + (cuts[p + 1] - cuts[p]) * g.point(b)[0]);
+              wts.push_back(g.weight(a) * g.weight(b) * (cuts[p + 1] - cuts[p]));
+            }
+        fill(Quadrature<2>(pts, wts), A.s, A.w, A.phi, A.mu, A.psi);
+      }
+      else if (!A.polar)
         fill(q, A.s, A.w, A.phi, A.mu, A.psi);
       else
       {
@@ -1691,12 +1710,15 @@ namespace PhaseSpaceRTE
         {
           std::fill(G.begin(), G.end(), 0.0);
           for (unsigned int q = 0; q < qvol.size(); ++q)
+          {
+            const double bq = optics.extinction ? optics.extinction(xq[q], AD.phi[a], AD.mu[a], mat) : beta;
             for (unsigned int ix = 0; ix < nX; ++ix)
             {
               const double vi = qx_val[q][ix] * JxW[q];
               for (unsigned int jx = 0; jx < nX; ++jx)
-                G[ix * nX + jx] += vi * (AD.s[a] * grad[q][jx] + beta * qx_val[q][jx]);
+                G[ix * nX + jx] += vi * (AD.s[a] * grad[q][jx] + bq * qx_val[q][jx]);
             }
+          }
           for (unsigned int ix = 0; ix < nX; ++ix)
             for (unsigned int is = 0; is < nS; ++is)
               for (unsigned int jx = 0; jx < nX; ++jx)
@@ -6953,6 +6975,118 @@ namespace PhaseSpaceRTE
           out << double(k) / (np - 1) << ',' << q[k] << std::endl;
       }
     }
+    // case=ec-slab (2D, uniform in y): net loss density P(x) = \int (q - beta I) ds
+    // averaged over y in nb bins of x, its total, and the energy check against
+    // the walls x = 0, 1: \int P dx = (1 - rho_0) F_0 + (1 - rho_1) F_1 with the
+    // incident fluxes F_w = \int\int_{s.n > 0} (s.n) I ds dy (unit square).
+    // Each cell is split at the bin edges, so with bins on the jumps of the
+    // coefficients the bin integrals are exact in x (Gauss rule per piece)
+    if (optics.ec_diagnostics && dx == 2)
+    {
+      const unsigned int  nb     = optics.ec_bins;
+      const double        factor = ProblemData<dx>::mu_symmetric ? 2.0 : 1.0;
+      std::vector<double> P(nb + 2, 0.0); // bins, then F_0, F_1
+      const QGauss<dx>    qx(3);
+      const QGauss<1>     qf(3);
+      const QIterated<2>  qa(QGauss<1>(3), 4);
+      for (int32_t i = 0; i < forest->n_local(); ++i)
+      {
+        const CellD &      c   = forest->local_cell(i);
+        const Geo          g   = geo(c);
+        const unsigned int mat = tree_material[g.tree];
+        const AngularData &AD  = ang[ang_of[i]];
+        const double       hphi = AD.hi[0] - AD.lo[0], hmu = AD.hi[1] - AD.lo[1];
+        double             xi[D] = {};
+        // x range of the (axis-parallel) cell and the bins it overlaps
+        double             xe[2];
+        for (int e = 0; e < 2; ++e)
+        {
+          double        xs[dx] = {double(e), 0.5};
+          Point<dx>     x;
+          Tensor<2, dx> J;
+          map(g, xs, x, J);
+          xe[e] = x[0];
+        }
+        const auto b_lo = static_cast<unsigned int>(std::max(0.0, std::floor(xe[0] * nb + 1e-9)));
+        const auto b_hi = std::min(nb, static_cast<unsigned int>(std::ceil(xe[1] * nb - 1e-9)));
+        for (unsigned int b = b_lo; b < b_hi; ++b)
+        {
+          const double t0 = (std::max(xe[0], double(b) / nb) - xe[0]) / (xe[1] - xe[0]);
+          const double t1 = (std::min(xe[1], double(b + 1) / nb) - xe[0]) / (xe[1] - xe[0]);
+          if (t1 <= t0)
+            continue;
+          for (unsigned int k = 0; k < qx.size(); ++k)
+          {
+            double xs[dx];
+            xs[0] = xi[0] = t0 + (t1 - t0) * qx.point(k)[0];
+            xs[1] = xi[1] = qx.point(k)[1];
+            Point<dx>     x;
+            Tensor<2, dx> J;
+            map(g, xs, x, J);
+            const double JxW = determinant(J) * qx.weight(k) * (t1 - t0);
+            double       sum = 0.0;
+            for (unsigned int a = 0; a < AD.w.size(); ++a)
+            {
+              const double phi = AD.phi[a], mu = AD.mu[a];
+              xi[dx]           = (phi - AD.lo[0]) / hphi;
+              xi[dx + 1]       = (mu - AD.lo[1]) / hmu;
+              const double u   = efe(i).fe.value(ldofs(solution, i), xi);
+              const double bq  = optics.extinction ? optics.extinction(x, phi, mu, mat) : data.beta;
+              sum += AD.w[a] * (source_value(x, phi, mu, mat) - bq * u);
+            }
+            P[b] += factor * JxW * sum;
+          }
+        }
+        // incident flux on the walls x = 0 (F_0) and x = 1 (F_1)
+        for (int fw = 0; fw < 2; ++fw)
+        {
+          if (!c.touches_root_face(fw) || ps.connectivity->neighbor(c.tree, fw).tree >= 0 ||
+              ps.connectivity->boundary_id(c.tree, fw) != fw)
+            continue;
+          Tensor<1, 3> nn;
+          nn[0] = (fw & 1) ? 1.0 : -1.0;
+          for (unsigned int k = 0; k < qf.size(); ++k)
+          {
+            double xs[dx];
+            xs[0] = xi[0] = fw & 1;
+            xs[1] = xi[1] = qf.point(k)[0];
+            Point<dx>     x;
+            Tensor<2, dx> J;
+            map(g, xs, x, J);
+            const double dl = std::abs(J[1][1]) * qf.weight(k); // axis-parallel coarse cells
+            for (unsigned int a = 0; a < qa.size(); ++a)
+            {
+              xi[dx]          = qa.point(a)[0];
+              xi[dx + 1]      = qa.point(a)[1];
+              const double sn = dir3(AD.lo[0] + hphi * xi[dx], AD.lo[1] + hmu * xi[dx + 1]) * nn;
+              if (sn <= 0)
+                continue;
+              P[nb + fw] += factor * dl * qa.weight(a) * hphi * hmu * sn * efe(i).fe.value(ldofs(solution, i), xi);
+            }
+          }
+        }
+      }
+      MPI_Allreduce(MPI_IN_PLACE, P.data(), nb + 2, MPI_DOUBLE, MPI_SUM, comm);
+      if (rank == 0)
+      {
+        double total = 0.0;
+        for (unsigned int k = 0; k < nb; ++k)
+          total += P[k];
+        const auto   rho = [&](const int w) {
+          const auto it = optics.walls.find(w);
+          return it == optics.walls.end() ? 0.0 : it->second.rho_s + it->second.rho_d;
+        };
+        const double out_flux = (1.0 - rho(0)) * P[nb] + (1.0 - rho(1)) * P[nb + 1];
+        std::ofstream out(prm.output + "/ecloss-" + suffix);
+        out << "# total_net_loss," << std::setprecision(12) << total << ",wall_outflow," << out_flux
+            << ",F0," << P[nb] << ",F1," << P[nb + 1] << std::endl;
+        out << "x,P" << std::endl;
+        for (unsigned int k = 0; k < nb; ++k)
+          out << (k + 0.5) / nb << ',' << P[k] * nb << std::endl;
+        pcout << "      ec-slab: net loss " << std::setprecision(8) << total << ", wall outflow " << out_flux
+              << " (ratio " << (total != 0 ? out_flux / total : 0.0) << ")" << std::endl;
+      }
+    }
     if (optics.temperature)
     {
       std::vector<double> coef;
@@ -7476,6 +7610,8 @@ namespace PhaseSpaceRTE
         output(cycle);
         probes(cycle);
       }
+      else if (optics.ec_diagnostics) // the ec-slab loss profile without field output
+        probes(cycle);
       if (data.test_case == ProblemData<dx>::Case::source)
         ray_effect_output(cycle);
       if (data.test_case == ProblemData<dx>::Case::source || prm.hp || prm.degrees != "uniform")
@@ -7687,6 +7823,64 @@ namespace PhaseSpaceRTE
     const std::string cs = prm.test_case;
     if (prm.mode != "solve" || cs == "searchlight" || cs == "slab" || cs == "source")
       parse_walls(prm.walls);
+    else if (cs == "ec-slab")
+    {
+      // electron-cyclotron (synchrotron) emission in a slab between two
+      // partially reflecting specular walls x = 0, 1 (ids 0, 1); mirrors on
+      // y = 0, 1 make it infinite in y; B along z, so mu = cos(angle to B).
+      // Table ec=<file> (lengths scaled by the slab width):
+      //   nx nmu / x nodes (cell centres) / mu nodes (in [0, 1], increasing) /
+      //   nx rows of beta(x_i, mu_k) / nx rows of q(x_i, mu_k)
+      // beta and q are piecewise constant in x (cells of width 1/nx) and
+      // piecewise linear in |mu| (constant beyond the end nodes).
+      AssertThrow(dx == 2, ExcMessage("case=ec-slab needs dim=2"));
+      AssertThrow(prm.estimator == "jump" && !prm.hp, ExcMessage("case=ec-slab: estimator=jump, hp=0"));
+      parse_walls(prm.walls.empty() ? "0:s0.8,1:s0.8,2:s1,3:s1" : prm.walls);
+      struct EcTable
+      {
+        unsigned int        nx = 0, nmu = 0;
+        std::vector<double> mu, beta, q;
+        double eval(const std::vector<double> &f, const double x, const double m) const
+        {
+          const unsigned int i = std::min(nx - 1, static_cast<unsigned int>(std::max(0.0, x) * nx));
+          const double       a = std::abs(m);
+          if (a <= mu.front())
+            return f[i * nmu];
+          if (a >= mu.back())
+            return f[i * nmu + nmu - 1];
+          const unsigned int k = std::upper_bound(mu.begin(), mu.end(), a) - mu.begin() - 1;
+          const double       t = (a - mu[k]) / (mu[k + 1] - mu[k]);
+          return (1 - t) * f[i * nmu + k] + t * f[i * nmu + k + 1];
+        }
+      };
+      auto          tab = std::make_shared<EcTable>();
+      std::ifstream in(arg["ec"]);
+      AssertThrow(in, ExcMessage("case=ec-slab needs ec=<table file>"));
+      in >> tab->nx >> tab->nmu;
+      std::vector<double> xs(tab->nx);
+      for (auto &v : xs)
+        in >> v;
+      tab->mu.resize(tab->nmu);
+      for (auto &v : tab->mu)
+        in >> v;
+      tab->beta.resize(size_t(tab->nx) * tab->nmu);
+      tab->q.resize(size_t(tab->nx) * tab->nmu);
+      for (auto &v : tab->beta)
+        in >> v;
+      for (auto &v : tab->q)
+        in >> v;
+      AssertThrow(in, ExcMessage("case=ec-slab: incomplete table " + arg["ec"]));
+      optics.extinction = [tab](const Point<dx> &x, double, const double mu, unsigned int) {
+        return tab->eval(tab->beta, x[0], mu);
+      };
+      optics.source = [tab](const Point<dx> &x, double, const double mu, unsigned int) {
+        return tab->eval(tab->q, x[0], mu);
+      };
+      optics.inflow         = [](const Point<dx> &, double, double, int) { return 0.0; };
+      optics.ec_diagnostics = true;
+      optics.ec_bins        = tab->nx;
+      optics.mu_breaks      = tab->mu;
+    }
     else if (cs == "mirror-box")
     {
       // searchlight in a box with specular / Fresnel walls (exact solution)
@@ -8124,7 +8318,7 @@ int main(int argc, char **argv)
       {"hp_smooth", "0.5"}, {"hp_coarsen", "0.05"}, {"split_out", "0"},
       {"estimator", "jump"}, {"qoi", ""},           {"dwr_adjoint", "local"}, {"hp_rule", "modal"},
       {"est_out", "0"},   {"ai_out", "0"},     {"vtk", "1"},       {"ai_cmd", ""},
-      {"max_dofs", "0"}};
+      {"max_dofs", "0"},  {"ec", ""}};
     for (int i = 1; i < argc; ++i)
     {
       const std::string a   = argv[i];
@@ -8132,7 +8326,7 @@ int main(int argc, char **argv)
       AssertThrow(pos != std::string::npos && arg.count(a.substr(0, pos)),
                   dealii::ExcMessage("unknown argument " + a +
                                      "; usage: rte_phase_space [mode=solve|equilibrium|linear]"
-                                     " [case=searchlight|slab|source|mirror-box|grin-searchlight|grin-layered|grin-radial|grin-slab|grin-slab2|mms|fresnel-eq|diffuse-box|diffuse-eq|brdf-box|brdf-eq|parabola]"
+                                     " [case=searchlight|slab|source|mirror-box|grin-searchlight|grin-layered|grin-radial|grin-slab|grin-slab2|mms|fresnel-eq|diffuse-box|diffuse-eq|brdf-box|brdf-eq|parabola|ec-slab]"
                                      " [sigma=0] [omega=0] [phase=iso|lin|rayleigh|f2|hg:<g>:<L>] [walls=id:<s|f|d|b>v,...] [fresnel=1]"
                                      " [brdf=norm|literal] [brdf_level=3]"
                                      " [mesh=square|layers:<N>|distorted:<f>|<file>.msh] [dim=2|3] [cycles=6]"
@@ -8143,7 +8337,8 @@ int main(int argc, char **argv)
                                      " [hp_split=jump|modal] [hp_smooth=0.5] [hp_coarsen=0.05] [split_out=0|1]"
                                      " [estimator=jump|residual|dwr] [qoi=disk:<x0>:<y0>:<r>|ring:<r0>:<w>|far|efar:<r0>:<w>]"
                                      " [dwr_adjoint=local|global] [hp_rule=modal|enrich|enrich-goal] [est_out=0|1] [ai_out=0|1] [vtk=1|0] [ai_cmd=<command>]"
-                                     " [max_dofs=0] (no refinement that would exceed this many dofs)"));
+                                     " [max_dofs=0] (no refinement that would exceed this many dofs)"
+                                     " [ec=<file>] (case=ec-slab: emission / absorption table)"));
       arg[a.substr(0, pos)] = a.substr(pos + 1);
     }
     if (arg["dim"] == "3")

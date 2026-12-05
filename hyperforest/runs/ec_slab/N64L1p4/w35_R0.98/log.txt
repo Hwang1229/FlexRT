@@ -1,0 +1,20 @@
+/Users/hang/Documents/Adaptive-rte/hyperforest/runs/estimators/safe_run.sh mpirun -np 4 /Users/hang/Documents/Adaptive-rte/hyperforest/build-release/rte_phase_space case=ec-slab ec=/Users/hang/Documents/Adaptive-rte/hyperforest/runs/ec_slab/tables/w35.txt walls=0:s0.98,1:s0.98,2:s1,3:s1 mesh=layers:64 level=1 px=1 ps=4 output=/Users/hang/Documents/Adaptive-rte/hyperforest/runs/ec_slab/N64L1p4/w35_R0.98 vtk=0 coarse=mirror uniform=1 cycles=1 max_level=1
+2D space x 2D angle on hyperforest<4>: 256 trees (64 spatial x 4 angular), 4 MPI ranks, case solve/ec-slab, sigma_s = 0, 1 moments
+cycle   elements        dofs  maxlev  balance  GMRES  lagged  moment-nodes   phi_L2_rel     I_L2_rel  max_nodal_err   time[s]
+    0       4096      409600       1        -      1    1040           320    0.000e+00    0.000e+00      0.000e+00     3.028
+      coarse space: 2048 boxes, 102400 dofs, setup 0.554 s, 1 solves, 48 inner iterations
+      ec-slab: net loss 1.0719953, wall outflow 1.0719782 (ratio 0.99998407)
+
++------------------------------+------------------+------------+------------------+
+| Total wallclock time elapsed |     3.248s     3 |     3.248s |     3.249s     0 |
+|                              |                  |                               |
+| Section          | no. calls |   min time  rank |   avg time |   max time  rank |
++------------------------------+------------------+------------+------------------+
+| assemble         |         1 |     1.665s     0 |     1.665s |     1.665s     0 |
+| coarse space     |         1 |    0.5537s     0 |    0.5537s |    0.5537s     0 |
+| setup            |         1 |    0.0519s     0 |    0.0519s |    0.0519s     0 |
+| solve            |         1 |     1.357s     0 |     1.357s |     1.357s     0 |
+| sweep schedule   |         1 |  0.004852s     0 |  0.004852s |  0.004852s     0 |
++------------------------------+------------------+------------+------------------+
+transport sweeps (1): 0.0221 s avg, 0.0229 s max per rank, of which waiting for upstream ranks 0.0117 s avg, 0.0128 s max
+safe_run: peak RSS 2599 MB
