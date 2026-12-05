@@ -6,11 +6,17 @@ deal_ii_initialize_cached_variables()
 
 project(adaptive_rte CXX)
 
-foreach(_target plane_parallel plane_parallel_phase axisymmetric hyper_RTE_space_adaptive_square hyper_RTE_space_angle_adaptive hyper_RTE_space_angle_adaptive_B)
-  add_executable(${_target} ${_target}.cc)
-  deal_ii_setup_target(${_target})
-endforeach()
+# All programs in the build root, as before (build-release/<program>), so
+# that the run scripts and the commands of README.md keep working.
+set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR})
 
-# verification of the exact uncollided flux of the box source (case=source)
-add_executable(source_exact_check tools/source_exact_check.cc)
-deal_ii_setup_target(source_exact_check)
+enable_testing()
+
+# hyperforest: header-only library (forest of 2^D-trees) and its own tests
+add_subdirectory(hyperforest)
+# src: infrastructure shared by all programs (header-only)
+add_subdirectory(src)
+# kernel: discretization and physics shared by the programs (header-only)
+add_subdirectory(kernel)
+# examples: the programs
+add_subdirectory(examples)

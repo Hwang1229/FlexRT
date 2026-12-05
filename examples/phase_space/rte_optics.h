@@ -32,7 +32,7 @@
 #ifndef rte_optics_h
 #define rte_optics_h
 
-#include <rte_space_angle_common.h>
+#include <rte/space_angle_common.h>
 
 #include <functional>
 #include <map>

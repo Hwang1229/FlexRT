@@ -72,7 +72,7 @@
 #include <iostream>
 #include <fstream>
 
-#include "rte_parallel_tools.h"
+#include <rte/parallel_tools.h>
 // for R-tree data structure to fast locate elements for a given point
 // consider later if find_active_cell_around_point() is too slow.
 // #include <boost/geometry.hpp>

@@ -4,7 +4,7 @@
 # ps + 1, forward sweeps of the element problems). Same cases, 8 ranks,
 # about 8 minutes. Then: python3 ../../tools/compare_oracle.py
 set -e
-C=$(cd ../../build-release && pwd)/rte_phase_space
+C=$(cd ../../../build-release && pwd)/rte_phase_space
 S=$(pwd)/../estimators/safe_run.sh
 export MEM_LIMIT_MB=${MEM_LIMIT_MB:-9000}
 COMMON="case=source estimator=dwr dwr_adjoint=global cycles=40 level=2 max_level=9 max_dofs=5e6 output=."

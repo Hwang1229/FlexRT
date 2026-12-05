@@ -28,7 +28,7 @@
  * lagged. Scattering S via spherical-harmonic moments on the union of all
  * spatial projections ("moment mesh", replicated, MPI_Allreduce).
  *
- * Test cases from ../rte_space_angle_common.h: searchlight (exact
+ * Test cases from <rte/space_angle_common.h>: searchlight (exact
  * solution for sigma_s = 0), slab (1D S_N reference), equilibrium
  * (I = 1), linear (I in the discrete space: exact up to round-off on
  * any mesh, conforming or not) and source (ray-effect benchmark: isotropic
@@ -80,7 +80,7 @@
 #include <deal.II/lac/vector.h>
 #include <deal.II/lac/vector_memory.h>
 
-#include <rte_space_angle_common.h>
+#include <rte/space_angle_common.h>
 
 #include "rte_brdf.h"
 #include "rte_optics.h"

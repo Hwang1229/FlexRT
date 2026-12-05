@@ -5,7 +5,7 @@
 # (residual-enrich, efar-all-enrich): python3 ../../tools/compare_oracle.py
 # usage: ./run_ai_loop.sh <model.pt> <dir>
 set -e
-C=$(cd ../../build-release && pwd)/rte_phase_space
+C=$(cd ../../../build-release && pwd)/rte_phase_space
 S=$(pwd)/../estimators/safe_run.sh
 M=$(cd "$(dirname "$1")" && pwd)/$(basename "$1")
 G=$(cd ../../tools && pwd)/ai_gnn.py

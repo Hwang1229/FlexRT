@@ -122,8 +122,8 @@
 #include <unordered_map>
 #include <vector>
 
-#include "rte_parallel_tools.h"
-#include "rte_space_angle_common.h"
+#include <rte/parallel_tools.h>
+#include <rte/space_angle_common.h>
 
 namespace SpaceAngleB
 {

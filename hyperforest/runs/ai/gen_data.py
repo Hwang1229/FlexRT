@@ -20,7 +20,7 @@ import subprocess
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-SOLVER = os.path.join(HERE, "..", "..", "build-release", "rte_phase_space")
+SOLVER = os.path.join(HERE, "..", "..", "..", "build-release", "rte_phase_space")
 SAFE = os.path.join(HERE, "..", "estimators", "safe_run.sh")
 MODES = [("dwr-hp", ["estimator=dwr", "hp=1", "hp_rule=enrich-goal"]),
          ("dwr-h", ["estimator=dwr"]),

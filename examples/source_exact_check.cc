@@ -1,7 +1,7 @@
 /* ---------------------------------------------------------------------
  *
  * Verification of the exact uncollided scalar flux of Case::source
- * (ProblemData::source_scalar_flux in ../rte_space_angle_common.h) by
+ * (ProblemData::source_scalar_flux in <rte/space_angle_common.h>) by
  * independent quadratures:
  *
  *  (1) Bickley table: interpolated F = 1 - Ki_2, Ki_1 against direct
@@ -32,7 +32,7 @@
 #include <iostream>
 #include <random>
 
-#include "../rte_space_angle_common.h"
+#include <rte/space_angle_common.h>
 
 using namespace dealii;
 using SpaceAngle::ProblemData;

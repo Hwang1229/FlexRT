@@ -17,7 +17,7 @@
 # logs <dir>/<case>.log. Then:
 #   python3 ../../tools/plot_estimators.py . ../../../runs/ray_effect/exact/phi_exact_2d_beta1.csv
 set -e
-C=$(cd ../../build-release && pwd)/rte_phase_space
+C=$(cd ../../../build-release && pwd)/rte_phase_space
 NP=${NP:-8}
 S=$(pwd)/safe_run.sh
 export MEM_LIMIT_MB=${MEM_LIMIT_MB:-9000}

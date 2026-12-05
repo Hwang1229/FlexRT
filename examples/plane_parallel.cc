@@ -57,7 +57,7 @@
 #include <string>
 #include <boost/math/special_functions/legendre.hpp>
 
-#include "rte_parallel_tools.h"
+#include <rte/parallel_tools.h>
 constexpr double PI = 3.14159265358979323846;
 
 

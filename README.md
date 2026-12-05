@@ -26,14 +26,16 @@ and all results is in [`docs/report/`](docs/report/) (`report.pdf`, built by `do
 
 | Path | Content |
 |---|---|
-| `plane_parallel.cc`, `plane_parallel_phase.cc` | 1D space × 1D angle slab; the second with anisotropic (F2) scattering and matrix-free low-rank scattering |
-| `axisymmetric.cc` | axisymmetric problem |
-| `hyper_RTE_space_adaptive_square.cc` | the original 2D space × 2D angle program, spatial adaptivity per angular slab |
-| `hyper_RTE_space_angle_adaptive.cc` | route A, 2D and 3D space |
-| `hyper_RTE_space_angle_adaptive_B.cc` | route B, 2D and 3D space |
-| `rte_space_angle_common.h` | shared by A and B: spherical harmonics, 1D S_N reference, test cases and exact solutions (searchlight, slab, equilibrium, linear, source) |
-| `rte_parallel_tools.h` | transport-sweep preconditioner and parallel helpers |
-| `hyperforest/` | route C: the hyperforest library (header-only) and the 4D/5D phase-space solver `examples/rte_phase_space.cc` with optics (`rte_optics.h`, `rte_brdf.h`), hp and a posteriori estimators |
+| `src/include/rte/parallel_tools.h` | transport-sweep preconditioner and parallel helpers |
+| `kernel/include/rte/space_angle_common.h` | shared by A, B and C: spherical harmonics, 1D S_N reference, test cases and exact solutions (searchlight, slab, equilibrium, linear, source) |
+| `examples/plane_parallel.cc`, `examples/plane_parallel_phase.cc` | 1D space × 1D angle slab; the second with anisotropic (F2) scattering and matrix-free low-rank scattering |
+| `examples/axisymmetric.cc` | axisymmetric problem |
+| `examples/hyper_RTE_space_adaptive_square.cc` | the original 2D space × 2D angle program, spatial adaptivity per angular slab |
+| `examples/hyper_RTE_space_angle_adaptive.cc` | route A, 2D and 3D space |
+| `examples/hyper_RTE_space_angle_adaptive_B.cc` | route B, 2D and 3D space |
+| `examples/source_exact_check.cc` | verification of the exact uncollided flux of the box source |
+| `examples/phase_space/` | route C: the 4D/5D phase-space solver `rte_phase_space.cc` with optics (`rte_optics.h`, `rte_brdf.h`), hp and a posteriori estimators |
+| `hyperforest/` | the hyperforest library (header-only) and its tests |
 | `original/` | the four original programs, unchanged |
 | `FlexRT/` | the earlier FlexRT program of this repository (Hang Wang, Ershadul, 2024), unchanged; needs the Hyper_deal version of deal.II 9.6 (`AngleExtrusion`) and is built in its own directory |
 | `tools/` | reference solvers and plotting scripts |
@@ -49,21 +51,20 @@ and all results is in [`docs/report/`](docs/report/) (`report.pdf`, built by `do
 
 ```bash
 mkdir -p build-release && cd build-release
-cmake -G Ninja -DCMAKE_BUILD_TYPE=Release .. && ninja      # plane-parallel, axisymmetric, routes A and B
-cd ../hyperforest && mkdir -p build-release && cd build-release
-cmake -G Ninja -DCMAKE_BUILD_TYPE=Release .. && ninja      # route C: rte_phase_space, tests
+cmake -G Ninja -DCMAKE_BUILD_TYPE=Release .. && ninja      # all programs and tests
 ctest                                                       # 44 tests, about 2–3 minutes
 ```
 
 `build-release/` then contains `plane_parallel`, `plane_parallel_phase`, `axisymmetric`,
 `hyper_RTE_space_adaptive_square`, `hyper_RTE_space_angle_adaptive`,
-`hyper_RTE_space_angle_adaptive_B` and `source_exact_check`; `hyperforest/build-release/` contains
-`rte_phase_space`, `test_forest` and `test_dealii`. The threaded programs use all cores
-(`DEAL_II_NUM_THREADS=1` for a serial run); `rte_phase_space` is parallelized with MPI only.
+`hyper_RTE_space_angle_adaptive_B`, `source_exact_check`, `rte_phase_space`, `test_forest` and
+`test_dealii`. The threaded programs use all cores (`DEAL_II_NUM_THREADS=1` for a serial run);
+`rte_phase_space` is parallelized with MPI only. `hyperforest/` can still be built on its own
+(`cd hyperforest && mkdir -p build-release && cd build-release && cmake .. && ninja && ctest`),
+which builds the library and its five tests.
 
 The programs write their output into the current directory (`rte_phase_space`: into `output=`,
-default `runs`). Unless a command changes directory, sections 1–5 and 7 are run from the repository
-root and section 6 from `hyperforest/`.
+default `runs`). Unless a command changes directory, all sections are run from the repository root.
 
 ---
 
@@ -200,8 +201,7 @@ profile of the beam narrows with distance). In 2D route B needs 2–3× more dof
 ## 6. Route C: hyperforest phase-space AMR
 
 ```
-cd hyperforest
-mpirun -np <P> build-release/rte_phase_space [options]      # results in runs/ (option output=)
+mpirun -np <P> build-release/rte_phase_space [options]      # from the repository root; results in output= (default runs)
 ```
 
 | Option | Meaning (default) |
@@ -229,7 +229,7 @@ index, no reflecting walls or interfaces, σ_s = 0 and `coarse=none` (section 6.
 
 ### 6.1 Exactness tests
 
-`ctest` in `hyperforest/build-release` runs 44 tests:
+`ctest` in `build-release` runs 44 tests:
 
 - the forest and the deal.II adapter against brute force;
 - `linear` and `equilibrium` on nonconforming random meshes (square, distorted, gmsh with a hole, 5D with 64 moments);
@@ -242,17 +242,17 @@ index, no reflecting walls or interfaces, σ_s = 0 and `coarse=none` (section 6.
 All are exact to 1e-11…1e-15.
 
 ```bash
-mpirun -np 3 build-release/rte_phase_space mode=equilibrium mesh=../runs/quad_meshes/square_with_hole.msh cycles=3 level=1 tol=1e-14
+mpirun -np 3 build-release/rte_phase_space mode=equilibrium mesh=runs/quad_meshes/square_with_hole.msh cycles=3 level=1 tol=1e-14
 mpirun -np 3 build-release/rte_phase_space case=mms mesh=layers:2 cycles=3 level=1 tol=1e-14
 ```
 
 ### 6.2 Searchlight in 4D and 5D
 
 ```bash
-mpirun -np 8  build-release/rte_phase_space cycles=10 level=2 max_level=9 output=runs/searchlight4d
-mpirun -np 10 build-release/rte_phase_space dim=3 cycles=10 level=1 max_level=8 output=runs/searchlight5d
-python3 tools/plot_phase_space.py runs/searchlight4d 4d-solve-searchlight 9 runs/searchlight4d/searchlight_4d.png \
-        ../runs/space_angle/convergence_space-angle.csv
+mpirun -np 8  build-release/rte_phase_space cycles=10 level=2 max_level=9 output=hyperforest/runs/searchlight4d
+mpirun -np 10 build-release/rte_phase_space dim=3 cycles=10 level=1 max_level=8 output=hyperforest/runs/searchlight5d
+python3 hyperforest/tools/plot_phase_space.py hyperforest/runs/searchlight4d 4d-solve-searchlight 9 \
+        hyperforest/runs/searchlight4d/searchlight_4d.png runs/space_angle/convergence_space-angle.csv
 ```
 
 4D: 6.8e-3 at 4.4M dofs, 4.0e-3 at 8.9M (6 s on 10 ranks); 5D: 3.4e-2 at 8.7M (14 s). Both resolutions
@@ -265,9 +265,9 @@ for the beam direction only space near the beam.
 ### 6.3 Slab with F2 scattering: routes A, B and C
 
 ```bash
-mpirun -np 8 build-release/rte_phase_space case=slab sigma=0.5 phase=f2 cycles=7 level=2 output=runs/slab4d
-mpirun -np 8 build-release/rte_phase_space case=slab sigma=0.5 phase=f2 mesh=distorted:0.25 cycles=5 level=1 output=runs/slab4d
-python3 ../tools/plot_readme_figures.py
+mpirun -np 8 build-release/rte_phase_space case=slab sigma=0.5 phase=f2 cycles=7 level=2 output=hyperforest/runs/slab4d
+mpirun -np 8 build-release/rte_phase_space case=slab sigma=0.5 phase=f2 mesh=distorted:0.25 cycles=5 level=1 output=hyperforest/runs/slab4d
+python3 tools/plot_readme_figures.py
 ```
 
 Krylov iterations include scattering (8–17), no outer source iteration.
@@ -277,10 +277,10 @@ Krylov iterations include scattering (8–17), no outer source iteration.
 ### 6.4 Polynomial degrees
 
 ```bash
-cd runs/degrees
+cd hyperforest/runs/degrees
 for p in "1 1" "1 2" "2 1" "2 2"; do set -- $p
-  mpirun -np 8 ../../build-release/rte_phase_space px=$1 ps=$2 cycles=8 level=2 max_level=9 output=.
-  mpirun -np 8 ../../build-release/rte_phase_space case=source px=$1 ps=$2 cycles=8 level=2 max_level=9 output=.
+  mpirun -np 8 ../../../build-release/rte_phase_space px=$1 ps=$2 cycles=8 level=2 max_level=9 output=.
+  mpirun -np 8 ../../../build-release/rte_phase_space case=source px=$1 ps=$2 cycles=8 level=2 max_level=9 output=.
 done
 python3 ../../tools/plot_degrees.py . degrees.png
 ```
@@ -293,7 +293,7 @@ also not for ray effects.
 ### 6.5 hp-adaptivity
 
 ```bash
-cd runs/hp && ./run_all.sh          # 8 ranks, about 5 minutes
+cd hyperforest/runs/hp && ./run_all.sh   # 8 ranks, about 5 minutes
 python3 ../../tools/plot_hp.py . ../../../runs/ray_effect/exact/phi_exact_2d_beta1.csv hp.png
 python3 ../../tools/plot_split.py split split.png
 ```
@@ -314,8 +314,8 @@ mpirun -np 8 build-release/rte_phase_space case=grin-layered omega=0.5 phase=lin
 mpirun -np 8 build-release/rte_phase_space case=grin-slab2 mesh=layers:2 fresnel=0 uniform=1 cycles=3 level=2
 mpirun -np 8 build-release/rte_phase_space case=grin-slab2 mesh=layers:2 fresnel=1 uniform=1 cycles=3 level=2 coarse=mirror
 mpirun -np 8 build-release/rte_phase_space case=brdf-box walls=2:b0.1 cycles=10 level=2 max_level=9
-mpirun -np 8 build-release/rte_phase_space case=parabola mesh=../runs/quad_meshes/parabola.msh cycles=11 level=0 max_level=9
-python3 tools/plot_optics.py runs runs/optics/optics
+mpirun -np 8 build-release/rte_phase_space case=parabola mesh=runs/quad_meshes/parabola.msh cycles=11 level=0 max_level=9
+python3 hyperforest/tools/plot_optics.py hyperforest/runs hyperforest/runs/optics/optics
 ```
 
 - **Exact ray tracing.** Phase-space errors drop from about 65 % to 2–5 % at about 2M dofs, with
@@ -347,7 +347,7 @@ python3 tools/plot_optics.py runs runs/optics/optics
 ### 6.7 Parallel performance
 
 ```bash
-for P in 1 2 4 8; do mpirun -np $P build-release/rte_phase_space cycles=9 level=2 max_level=9 output=runs/scaling > runs/scaling_np$P.log; done
+for P in 1 2 4 8; do mpirun -np $P build-release/rte_phase_space cycles=9 level=2 max_level=9 output=hyperforest/runs/scaling > hyperforest/runs/scaling_np$P.log; done
 ```
 
 Adaptive 4D searchlight, 4.4M dofs: 7.65 s → 1.36 s from 1 to 8 ranks, one FGMRES iteration per cycle
@@ -361,7 +361,7 @@ mpirun -np 8 build-release/rte_phase_space case=source qoi=disk:0.93:0.633:0.04 
 # hp with the enrichment prediction (searchlight)
 mpirun -np 8 build-release/rte_phase_space hp=1 hp_rule=enrich qoi=disk:0.85:0.6:0.05 max_dofs=5e6 cycles=30 level=2 max_level=9
 # all comparisons below (8 ranks, about 15 minutes; every run goes through safe_run.sh)
-cd runs/estimators && ./run_all.sh
+cd hyperforest/runs/estimators && ./run_all.sh
 python3 ../../tools/plot_estimators.py . ../../../runs/ray_effect/exact/phi_exact_2d_beta1.csv   # figures + tables.md
 ```
 

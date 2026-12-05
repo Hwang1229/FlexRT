@@ -25,9 +25,7 @@ include/hyperforest/
 tests/test_forest.cc   核心算法 vs 暴力几何判定（D = 2..5，含周期，1/3/4/7 个进程）
 tests/test_dealii.cc   旋转/反射的树面（hyper_ball、hyper_shell、gmsh）、相空间乘积、分布式向量 ghost、FE_DGQ 一致性、
                        hp：p=0、Legendre 变换、transfer_hp、变长 dof 的 ghost 和迁移
-examples/rte_phase_space.cc   4D/5D 相空间 DG 辐射输运（各向同性 2^D 加密，MPI）
-examples/rte_optics.h         梯度折射率、镜面/Fresnel/漫反射壁、Fresnel 界面、精确解（光线追踪）
-examples/rte_brdf.h           方向漫反射壁（Phong BRDF）
+（相空间求解器在仓库根目录的 examples/phase_space/：rte_phase_space.cc、rte_optics.h、rte_brdf.h）
 tools/plot_phase_space.py     作图
 tools/plot_hp.py, plot_split.py, hp_table.py, analyze_split.py   hp 比较和方向分解诊断（第 4 节）
 tools/plot_estimators.py      后验估计子、DWR 和 hp 判据的比较（第 4 节）
@@ -85,6 +83,11 @@ for (int i = 0; i < forest.n_local(); ++i)
 ## 3. 构建和测试
 
 ```bash
+# 整个仓库（推荐）：所有程序 + 44 个测试
+mkdir -p build-release && cd build-release
+cmake -G Ninja -DCMAKE_BUILD_TYPE=Release .. && ninja && ctest
+
+# 只构建 hyperforest 库和它的 5 个测试（forest_np{1,3,4}、dealii_np{1,4}）
 cd hyperforest && mkdir -p build-release && cd build-release
 cmake -G Ninja -DCMAKE_BUILD_TYPE=Release .. && ninja && ctest
 ```
@@ -103,7 +106,7 @@ cmake -G Ninja -DCMAKE_BUILD_TYPE=Release .. && ninja && ctest
 
 ## 4. 例子：相空间 DG（各向同性 2^D 加密，"路线 C"）
 
-`examples/rte_phase_space.cc`：
+`../examples/phase_space/rte_phase_space.cc`：
 
 **离散：**
 - 超单元 K×S 用 Q_px(x)⊗Q_ps(φ,μ)，空间、角度的阶数分别由 `px=`、`ps=` 设置（默认 1、1：2D 空间 16 个 dof，3D 空间 32 个）。用法和结果见下面的"多项式阶数"一节。
@@ -538,7 +541,7 @@ python3 ../../tools/plot_estimators.py . ../../../runs/ray_effect/exact/phi_exac
 
 ## 5. 光学：梯度折射率、反射与折射边界
 
-`examples/rte_optics.h` + `rte_phase_space.cc`。公式取自 Haque, Wang, Abedi, Mudaliar（梯度折射率，投稿中）和 Wang, Abedi, Mudaliar, JQSRT 309 (2023) 108647（反射边界）。
+`../examples/phase_space/rte_optics.h` + `rte_phase_space.cc`。公式取自 Haque, Wang, Abedi, Mudaliar（梯度折射率，投稿中）和 Wang, Abedi, Mudaliar, JQSRT 309 (2023) 108647（反射边界）。
 
 ### 方程与离散
 
@@ -567,7 +570,7 @@ python3 ../../tools/plot_estimators.py . ../../../runs/ray_effect/exact/phi_exac
 - 它是算子里的一项，在 sweep 中滞后，由 FGMRES 收敛。
 - 入射权重用和矩阵边界项相同的求积，出射权重在 θ 上精确积分。否则半球积分 ≠ π，I ≡ 1 就不再是精确解。
 
-**方向漫反射（BRDF）**：`examples/rte_brdf.h`，JQSRT 2023 式 (4)、(15)：
+**方向漫反射（BRDF）**：`../examples/phase_space/rte_brdf.h`，JQSRT 2023 式 (4)、(15)：
 
   I(x_w, s) = g + ∫_{s'·n>0} ρ''(s, s') I(x_w, s') s'·n ds'，ρ'' = (a_p + 2)/(2π) cos^{a_p} Θ，a_p = 2a_b⁻² − 2
 

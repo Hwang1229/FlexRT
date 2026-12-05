@@ -7,7 +7,7 @@
 # effects); and the direction-split diagnostics of the Q1 runs (split/).
 # Run from this directory; logs <dir>/<case>.log.
 set -e
-C=$(cd ../../build-release && pwd)/rte_phase_space
+C=$(cd ../../../build-release && pwd)/rte_phase_space
 NP=${NP:-8}
 run() { dir=$1; name=$2; shift 2; mkdir -p $dir; (cd $dir && mpirun -np $NP $C "$@" output=. > $name.log 2>&1); }
 run p11       sl  cycles=10 level=2 max_level=9

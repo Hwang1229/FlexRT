@@ -8,7 +8,7 @@ set -e
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 A=$ROOT/build-release/hyper_RTE_space_angle_adaptive
 B=$ROOT/build-release/hyper_RTE_space_angle_adaptive_B
-C=$ROOT/hyperforest/build-release/rte_phase_space
+C=$ROOT/build-release/rte_phase_space
 NP=${NP:-8}
 mkdir -p routeA routeB routeC exact
 

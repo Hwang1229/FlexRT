@@ -3,7 +3,7 @@
 # family: the 4D searchlight (boundary beam, no volume source), hp enrich,
 # marking by residual / efar / the MLP / the GNN. 8 ranks, a few minutes.
 set -e
-C=$(cd ../../build-release && pwd)/rte_phase_space
+C=$(cd ../../../build-release && pwd)/rte_phase_space
 S=$(pwd)/../estimators/safe_run.sh
 G=$(cd ../../tools && pwd)/ai_gnn.py
 M=$(pwd)/models
