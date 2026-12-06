@@ -165,3 +165,58 @@ set_tests_properties(phase_space_nu_searchlight_np3 PROPERTIES FAIL_REGULAR_EXPR
 add_test(NAME phase_space_nu_searchlight_ref_np3 COMMAND mpirun -np 3 $<TARGET_FILE:rte_phase_space>
          case=searchlight cycles=1 level=1 tol=1e-12 output=${CMAKE_BINARY_DIR}/test-output)
 set_tests_properties(phase_space_nu_searchlight_ref_np3 PROPERTIES FAIL_REGULAR_EXPRESSION "Exception")
+
+# the frequency axis of route C with pn > 0 (the frequency factor of degree
+# pn > 0): the frequency axis of the plain faces uses its own rule (the
+# degree of the frequency factor), and the coupling path (the specular
+# walls) must use it as well.
+# the exactly representable case (mode=linear, no wall): the nodal error
+# must be at round-off level
+add_test(NAME phase_space_nu_linear_pn1_np2 COMMAND mpirun -np 2 $<TARGET_FILE:rte_phase_space>
+         mode=linear dn=1 nnu=2 pn=1 nu=0.5:4 cycles=1 level=1 tol=1e-14
+         output=${CMAKE_BINARY_DIR}/test-output)
+set_tests_properties(phase_space_nu_linear_pn1_np2 PROPERTIES FAIL_REGULAR_EXPRESSION "e-0[0-9] *[0-9.]+$|Exception")
+# the coupling path (a specular wall): the reflection couples the elements
+# of the wall face (face_couplings) and the frequency axis of the coupling
+# points has its own rule. With walls no reference is built in (the linear
+# solution does not satisfy the wall condition), so the test watches the
+# exceptions (the coupling target outside the ghost layer) and the run.
+add_test(NAME phase_space_nu_linear_wall_pn1_np2 COMMAND mpirun -np 2 $<TARGET_FILE:rte_phase_space>
+         mode=linear dn=1 nnu=2 pn=1 nu=0.5:4 walls=2:s1 cycles=1 level=1 tol=1e-14
+         output=${CMAKE_BINARY_DIR}/test-output)
+set_tests_properties(phase_space_nu_linear_wall_pn1_np2 PROPERTIES FAIL_REGULAR_EXPRESSION "e-0[0-9] *[0-9.]+$|Exception")
+# the same with pn = 0 (the frequency factor of degree 0): it separates the
+# problems of the frequency rule from the problems of the coupling path
+add_test(NAME phase_space_nu_linear_wall_pn0_np2 COMMAND mpirun -np 2 $<TARGET_FILE:rte_phase_space>
+         mode=linear dn=1 nnu=2 pn=0 nu=0.5:4 walls=2:s1 cycles=1 level=1 tol=1e-14
+         output=${CMAKE_BINARY_DIR}/test-output)
+set_tests_properties(phase_space_nu_linear_wall_pn0_np2 PROPERTIES FAIL_REGULAR_EXPRESSION "e-0[0-9] *[0-9.]+$|Exception")
+# the searchlight with a specular wall (the coupling path): the errors of
+# the frequency boxes are not built in (a wall has no reference), so the
+# test watches the exceptions and the run
+add_test(NAME phase_space_nu_searchlight_wall_pn1_np3 COMMAND mpirun -np 3 $<TARGET_FILE:rte_phase_space>
+         case=searchlight dn=1 nnu=2 pn=1 nu=0.5:4 walls=2:s1 cycles=1 level=1 tol=1e-12
+         output=${CMAKE_BINARY_DIR}/test-output)
+set_tests_properties(phase_space_nu_searchlight_wall_pn1_np3 PROPERTIES FAIL_REGULAR_EXPRESSION "Exception")
+# the same with pn = 0 (the frequency factor of degree 0)
+add_test(NAME phase_space_nu_searchlight_wall_pn0_np3 COMMAND mpirun -np 3 $<TARGET_FILE:rte_phase_space>
+         case=searchlight dn=1 nnu=2 pn=0 nu=0.5:4 walls=2:s1 cycles=1 level=1 tol=1e-12
+         output=${CMAKE_BINARY_DIR}/test-output)
+set_tests_properties(phase_space_nu_searchlight_wall_pn0_np3 PROPERTIES FAIL_REGULAR_EXPRESSION "Exception")
+# the mirror box (the searchlight in a box with a specular wall): the exact
+# solution (the rays reflected by the wall) is known, so the solver compares
+# every frequency box with the two-factor phase space: the boxes must agree
+# with each other and with the reference (the relative L2 error of every
+# box, the table of the run). These two tests fail as long as the coupling
+# path does not carry the measure of the frequency factor (dnu): the wall is
+# then weighted by 1 / dnu and the boxes disagree with each other and with
+# the two-factor reference (the same failure with pn = 0 and pn = 1)
+add_test(NAME phase_space_nu_mirror_box_pn1_np3 COMMAND mpirun -np 3 $<TARGET_FILE:rte_phase_space>
+         case=mirror-box dn=1 nnu=2 pn=1 nu=0.5:4 walls=2:s1 cycles=1 level=2 tol=1e-12
+         output=${CMAKE_BINARY_DIR}/test-output)
+set_tests_properties(phase_space_nu_mirror_box_pn1_np3 PROPERTIES FAIL_REGULAR_EXPRESSION "Exception")
+# the same with pn = 0 (the frequency factor of degree 0)
+add_test(NAME phase_space_nu_mirror_box_pn0_np3 COMMAND mpirun -np 3 $<TARGET_FILE:rte_phase_space>
+         case=mirror-box dn=1 nnu=2 pn=0 nu=0.5:4 walls=2:s1 cycles=1 level=2 tol=1e-12
+         output=${CMAKE_BINARY_DIR}/test-output)
+set_tests_properties(phase_space_nu_mirror_box_pn0_np3 PROPERTIES FAIL_REGULAR_EXPRESSION "Exception")

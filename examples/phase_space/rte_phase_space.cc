@@ -1630,6 +1630,10 @@ namespace PhaseSpaceRTE
     const int          nrm = f / 2;
     const double       sign = (f & 1) ? 1.0 : -1.0;
     const double       hphi = AD.hi[0] - AD.lo[0], hmu = AD.hi[1] - AD.lo[1];
+    // the measure of the frequency factor (the physical width of its box;
+    // 1 without a frequency axis): the couplings do not move the frequency,
+    // so the whole weight of the face carries it
+    const double       dnu  = ps.nu_width(c);
     // the targets may have higher degrees: the rule of the highest one
     const QIterated<1> qx1(QGauss<1>(coupling_nqx(efe(i))), 2), qa1(QGauss<1>(coupling_nqs(efe(i))), 2);
     // the frequency axis has its own rule (as on the plain faces): the angular
@@ -1681,7 +1685,7 @@ namespace PhaseSpaceRTE
       cps.clear();
       double ext = 0;
       face_couplings(c, f, kind, bid, xi, x, nn, phi, mu, cps, ext);
-      fn(xi, x, -sn * w * hphi * hmu, phi, mu, cps, ext);
+      fn(xi, x, -sn * w * hphi * hmu * dnu, phi, mu, cps, ext);
     }
   }
 
