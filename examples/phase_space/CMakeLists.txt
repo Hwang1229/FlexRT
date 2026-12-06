@@ -132,3 +132,36 @@ add_test(NAME estimators_source_dwr_np3 COMMAND mpirun -np 3 $<TARGET_FILE:rte_p
 add_test(NAME estimators_searchlight_residual_np4 COMMAND mpirun -np 4 $<TARGET_FILE:rte_phase_space> estimator=residual
          hp=1 hp_rule=enrich est_out=1 cycles=4 level=2 output=${CMAKE_BINARY_DIR}/test-output)
 set_tests_properties(estimators_source_dwr_np3 estimators_searchlight_residual_np4 PROPERTIES FAIL_REGULAR_EXPRESSION "Exception")
+
+# the three-factor phase space X x S x N (phase_space3.h): the header and
+# its own tests (the tree numbering, the faces, the boxes, the basis and
+# the transfer)
+add_executable(test_phase_space3 test_phase_space3.cc)
+target_link_libraries(test_phase_space3 hyperforest rte_kernel)
+deal_ii_setup_target(test_phase_space3)
+add_test(NAME phase_space3_np1 COMMAND mpirun -np 1 $<TARGET_FILE:test_phase_space3>)
+set_tests_properties(phase_space3_np1 PROPERTIES FAIL_REGULAR_EXPRESSION "Exception")
+add_test(NAME phase_space3_np3 COMMAND mpirun -np 3 $<TARGET_FILE:test_phase_space3>)
+set_tests_properties(phase_space3_np3 PROPERTIES FAIL_REGULAR_EXPRESSION "Exception")
+
+# the frequency axis of route C (dn = 1): the three-factor phase space X x S
+# x N (the frequency boxes are log-uniform in nu). The coefficients do not
+# depend on the frequency yet: every frequency box must reproduce the
+# two-factor phase space. The solver checks it itself (the relative L2 error
+# and the maximal nodal error of every box against a two-factor run) and
+# fails if they differ.
+# the exactly representable case: the nodal error must be at round-off
+add_test(NAME phase_space_nu_linear_np2 COMMAND mpirun -np 2 $<TARGET_FILE:rte_phase_space>
+         mode=linear dn=1 nnu=2 pn=0 nu=0.5:4 cycles=1 level=1 tol=1e-14
+         output=${CMAKE_BINARY_DIR}/test-output)
+set_tests_properties(phase_space_nu_linear_np2 PROPERTIES FAIL_REGULAR_EXPRESSION "e-0[0-9] *[0-9.]+$|Exception")
+# the searchlight (no scattering, no optics): the errors of every frequency
+# box (the table of the run) and of the two-factor reference
+add_test(NAME phase_space_nu_searchlight_np3 COMMAND mpirun -np 3 $<TARGET_FILE:rte_phase_space>
+         case=searchlight dn=1 nnu=2 pn=0 cycles=1 level=1 tol=1e-12
+         output=${CMAKE_BINARY_DIR}/test-output)
+set_tests_properties(phase_space_nu_searchlight_np3 PROPERTIES FAIL_REGULAR_EXPRESSION "Exception")
+# the two-factor reference of the run above (the numbers to compare)
+add_test(NAME phase_space_nu_searchlight_ref_np3 COMMAND mpirun -np 3 $<TARGET_FILE:rte_phase_space>
+         case=searchlight cycles=1 level=1 tol=1e-12 output=${CMAKE_BINARY_DIR}/test-output)
+set_tests_properties(phase_space_nu_searchlight_ref_np3 PROPERTIES FAIL_REGULAR_EXPRESSION "Exception")

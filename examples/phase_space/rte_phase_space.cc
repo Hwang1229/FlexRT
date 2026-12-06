@@ -82,6 +82,7 @@
 
 #include <rte/space_angle_common.h>
 
+#include "phase_space3.h"
 #include "rte_brdf.h"
 #include "rte_optics.h"
 
@@ -92,6 +93,7 @@
 #include <map>
 #include <numeric>
 #include <queue>
+#include <tuple>
 #include <set>
 #include <sstream>
 
@@ -102,6 +104,8 @@ namespace PhaseSpaceRTE
   using SpaceAngle::ProblemData;
   using SpaceAngle::SphericalHarmonics;
   namespace hf = hyperforest;
+  using hf3::PhaseSpaceT;
+  using hf3::TensorDGT;
 
   using VectorType = LinearAlgebra::distributed::Vector<double>;
 
@@ -126,6 +130,12 @@ namespace PhaseSpaceRTE
     std::string  coarse    = "none"; // coarse space of the preconditioner: none | mirror
     unsigned int px        = 1;      // polynomial degree in space (Q_px on every K)
     unsigned int ps        = 1;      // polynomial degree in angle (Q_ps on every S)
+    // the frequency axis (route C): dn = 0 (off) or 1 (the axis of ln(nu))
+    unsigned int dn        = 0;      // number of frequency axes
+    unsigned int pn        = 0;      // polynomial degree in frequency (Q_pn on every N)
+    unsigned int nnu       = 1;      // number of frequency boxes per spatial tree
+    double       nu_lo     = 1.0;    // frequency range [nu_lo, nu_hi], log-uniform boxes
+    double       nu_hi     = 2.0;
     double       coarse_tol = 1e-12; // coarse solves with scattering / diffuse walls: relative residual
     // per-element degrees: hp adaptivity (see refine()), or random degrees in
     // [px, px_max] x [ps_min, ps_max] (exactness tests); otherwise px, ps everywhere
@@ -262,16 +272,27 @@ namespace PhaseSpaceRTE
   }
 
 
-  template <int dx, int ds>
+  template <int dx, int ds, int dn>
   class Problem
   {
   public:
-    static constexpr int D = dx + ds;
+    static constexpr int D = dx + ds + dn;
     using CellD           = hf::Cell<D>;
 
     Problem(const ProblemData<dx> &data, const Optics<dx> &optics, const Parameters &prm);
     ~Problem();
     void run();
+    // the errors of the last cycle: the relative L2 errors and the maximal
+    // nodal error (the comparison with the two-factor phase space)
+    double phi_rel = 0, I_rel = 0, max_nodal_err = 0;
+    // true after the first refinement (the mesh of the frequency boxes then
+    // differs from the one of the two-factor phase space)
+    bool   refined = false;
+    // the relative L2 error of the intensity in the frequency box k
+    double nu_rel(const unsigned int k) const
+    {
+      return nu_I_norm[k] > 0 ? nu_I_err[k] / nu_I_norm[k] : 0.0;
+    }
 
     // operators for GMRES
     void vmult(VectorType &dst, const VectorType &src) const;        // (A - S) src
@@ -358,6 +379,8 @@ namespace PhaseSpaceRTE
     void refine(const unsigned int cycle);
     void errors(double &phi_err, double &phi_norm, double &I_err, double &I_norm, double &max_err);
     void output(const unsigned int cycle) const;
+    // the diagnostics per frequency box (dn >= 1)
+    void nu_diagnostics();
 
     Geo geo(const CellD &c) const
     {
@@ -383,8 +406,8 @@ namespace PhaseSpaceRTE
     const Parameters           prm;
     std::string                tag;
     Triangulation<dx>          coarse_space;
-    std::unique_ptr<hf::PhaseSpace<dx, ds>> ps_ptr;
-    const hf::PhaseSpace<dx, ds> &ps;
+    std::unique_ptr<PhaseSpaceT<dx, ds, dn>> ps_ptr;
+    const PhaseSpaceT<dx, ds, dn> &   ps;
     std::unique_ptr<hf::Forest<D>> forest;
     std::vector<unsigned int>      tree_material; // material id of every spatial tree
 
@@ -393,9 +416,21 @@ namespace PhaseSpaceRTE
     // unless hp / degrees=random.
     struct ElementFE
     {
-      ElementFE(const unsigned int px, const unsigned int ps);
-      const hf::TensorDG<dx, ds> fe;
-      const unsigned int         px, ps, nX, nS, n;
+      ElementFE(const unsigned int px, const unsigned int ps, const unsigned int pn);
+      const TensorDGT<dx, ds, dn> fe;
+      const unsigned int         px, ps, pn, nX, nS, nN, n;
+      // the number of the dof (ix, is, in) and its inverse: the dofs of the
+      // spatial, the angular and the frequency factor are consecutive
+      unsigned int dof(const unsigned int ix, const unsigned int is, const unsigned int in) const
+      {
+        return (ix * nS + is) * nN + in;
+      }
+      void split(const unsigned int j, unsigned int &ix, unsigned int &is, unsigned int &in) const
+      {
+        in = j % nN;
+        is = (j / nN) % nS;
+        ix = j / (nN * nS);
+      }
       // Gauss points per axis of the element rules: space px + 1 (exact for
       // the affine mass / transport terms), angle ps + 2 (s(phi, mu) is not
       // polynomial). Q1 x Q1: 2 and 3. Faces between different degrees take
@@ -478,9 +513,21 @@ namespace PhaseSpaceRTE
     mutable unsigned int                    n_sweeps = 0;
     mutable double                          sweep_time = 0, sweep_wait = 0; // [s]
 
+    // the key of the angular data: the angular cell, the frequency cell and
+    // the degrees (the frequency cell is a dummy without a frequency axis)
+    using AngKey = std::tuple<hf::Cell<ds>, hf::Cell<(dn > 0 ? dn : 1)>, unsigned int, unsigned int>;
     // angular data, shared by the elements with the same angular factor
     std::vector<AngularData> ang;    // per (angular cell, ps)
     std::vector<int32_t>     ang_of; // local element -> ang
+    // the frequency factor: the mass matrix of the basis on the reference box
+    // and its row sums (the physical width of the box multiplies them)
+    std::vector<double> nu_mass, nu_row;
+    // the diagnostics per frequency box (dn >= 1): the relative L2 error of
+    // the intensity, the maximal nodal error, the number of dofs and the
+    // maximal level of every box
+    std::vector<double>  nu_I_err, nu_I_norm, nu_max_err;
+    std::vector<int64_t> nu_dofs;
+    std::vector<int>     nu_level;
 
     // moment mesh: all spatial projections and their ancestors (sorted),
     // replicated on all ranks
@@ -726,7 +773,7 @@ namespace PhaseSpaceRTE
     {
       return Field{v.begin(), v.begin() + layout.n_owned(), &layout, &dcode, &gcode, 0};
     }
-    mutable std::map<std::pair<hf::Cell<ds>, unsigned int>, AngularData> ang_cache;
+    mutable std::map<AngKey, AngularData> ang_cache;
     const AngularData &angular_data(const CellD &c, const ElementFE &E) const; // cached, without moments
     // reference rule (m Gauss points per axis) of the spatial factor of c,
     // composite on the pieces cut by the faces of the box source
@@ -748,8 +795,8 @@ namespace PhaseSpaceRTE
   };
 
 
-  template <int dx, int ds>
-  Problem<dx, ds>::Problem(const ProblemData<dx> &data, const Optics<dx> &optics, const Parameters &prm)
+  template <int dx, int ds, int dn>
+  Problem<dx, ds, dn>::Problem(const ProblemData<dx> &data, const Optics<dx> &optics, const Parameters &prm)
     : comm(MPI_COMM_WORLD)
     , rank(Utilities::MPI::this_mpi_process(comm))
     , pcout(std::cout, rank == 0)
@@ -758,10 +805,21 @@ namespace PhaseSpaceRTE
     , prm(prm)
     , ps_ptr([&] {
       make_coarse_mesh(coarse_space);
-      return std::make_unique<hf::PhaseSpace<dx, ds>>(
+      // the frequency axis of the brick is the axis of ln(nu): the boxes are
+      // log-uniform in nu
+      std::array<int, dn>    n_nu{};
+      std::array<double, dn> nu_lo{}, nu_hi{};
+      if constexpr (dn >= 1)
+        {
+          n_nu[0] = prm.nnu;
+          nu_lo[0] = std::log(prm.nu_lo);
+          nu_hi[0] = std::log(prm.nu_hi);
+        }
+      return std::make_unique<PhaseSpaceT<dx, ds, dn>>(
         coarse_space, std::array<int, 2>{4, dx == 3 ? 2 : 1},
         std::array<double, 2>{-numbers::PI, ProblemData<dx>::mu_min},
-        std::array<double, 2>{numbers::PI, 1.0}, std::array<bool, 2>{true, false}, true);
+        std::array<double, 2>{numbers::PI, 1.0}, std::array<bool, 2>{true, false}, n_nu, nu_lo, nu_hi, true,
+        true);
     }())
     , ps(*ps_ptr)
     , timer(comm, pcout, TimerOutput::never, TimerOutput::wall_times)
@@ -802,13 +860,15 @@ namespace PhaseSpaceRTE
   }
 
 
-  template <int dx, int ds>
-  Problem<dx, ds>::ElementFE::ElementFE(const unsigned int px, const unsigned int ps)
-    : fe(px, ps)
+  template <int dx, int ds, int dn>
+  Problem<dx, ds, dn>::ElementFE::ElementFE(const unsigned int px, const unsigned int ps, const unsigned int pn)
+    : fe(px, ps, pn)
     , px(px)
     , ps(ps)
+    , pn(pn)
     , nX(fe.nX)
     , nS(fe.nS)
+    , nN(fe.nN)
     , n(fe.n)
     , nqx(px + 1)
     , nqs(ps + 2)
@@ -818,11 +878,21 @@ namespace PhaseSpaceRTE
     for (int f = 0; f < 2 * dx; ++f)
       for (const unsigned int ix : fe.X.face_dofs(f))
         for (unsigned int is = 0; is < nS; ++is)
-          face_dofs[f].push_back(ix * nS + is);
-    for (int f = 2 * dx; f < 2 * D; ++f)
+          for (unsigned int in = 0; in < nN; ++in)
+            face_dofs[f].push_back(dof(ix, is, in));
+    // the angular faces; the frequency faces (dn >= 1) have no coupling and
+    // no inflow data, their dofs are listed for the bookkeeping only
+    for (int f = 2 * dx; f < 2 * dx + 2 * ds; ++f)
       for (unsigned int ix = 0; ix < nX; ++ix)
         for (const unsigned int is : fe.S.face_dofs(f - 2 * dx))
-          face_dofs[f].push_back(ix * nS + is);
+          for (unsigned int in = 0; in < nN; ++in)
+            face_dofs[f].push_back(dof(ix, is, in));
+    if constexpr (dn >= 1)
+      for (int f = 2 * dx + 2 * ds; f < 2 * D; ++f)
+        for (unsigned int ix = 0; ix < nX; ++ix)
+          for (unsigned int is = 0; is < nS; ++is)
+            for (const unsigned int in : fe.N.face_dofs(f - 2 * dx - 2 * ds))
+              face_dofs[f].push_back(dof(ix, is, in));
     for (int f = 0; f < 2 * dx; ++f)
       xface[f] = fe.X.face_dofs(f);
     TX = fe.X.legendre_transform();
@@ -830,18 +900,18 @@ namespace PhaseSpaceRTE
   }
 
 
-  template <int dx, int ds>
-  void Problem<dx, ds>::ensure_fe(const unsigned int code)
+  template <int dx, int ds, int dn>
+  void Problem<dx, ds, dn>::ensure_fe(const unsigned int code)
   {
     if (fes.size() <= code)
       fes.resize(code + 1);
     if (!fes[code])
-      fes[code] = std::make_unique<const ElementFE>(code / 16, code % 16);
+      fes[code] = std::make_unique<const ElementFE>(code / 16, code % 16, prm.pn);
   }
 
 
-  template <int dx, int ds>
-  bool Problem<dx, ds>::uniform_degrees() const
+  template <int dx, int ds, int dn>
+  bool Problem<dx, ds, dn>::uniform_degrees() const
   {
     int lo = 1 << 30, hi = -1;
     for (const uint8_t c : dcode)
@@ -855,8 +925,8 @@ namespace PhaseSpaceRTE
   }
 
 
-  template <int dx, int ds>
-  Problem<dx, ds>::~Problem()
+  template <int dx, int ds, int dn>
+  Problem<dx, ds, dn>::~Problem()
   {
     MPI_Comm_free(&sweep_comm);
   }
@@ -865,8 +935,8 @@ namespace PhaseSpaceRTE
   // spatial coarse mesh: the unit square / cube as one tree, a distorted
   // 8^dx mesh or a gmsh mesh (every coarse cell is a tree); boundary ids
   // 0 .. 2dx-1 on the faces of the unit square / cube, 2dx elsewhere
-  template <int dx, int ds>
-  void Problem<dx, ds>::make_coarse_mesh(Triangulation<dx> &tria) const
+  template <int dx, int ds, int dn>
+  void Problem<dx, ds, dn>::make_coarse_mesh(Triangulation<dx> &tria) const
   {
     if (prm.mesh == "square")
       GridGenerator::hyper_cube(tria, 0.0, 1.0);
@@ -917,8 +987,8 @@ namespace PhaseSpaceRTE
   }
 
 
-  template <int dx, int ds>
-  void Problem<dx, ds>::setup()
+  template <int dx, int ds, int dn>
+  void Problem<dx, ds, dn>::setup()
   {
     TimerOutput::Scope t(timer, "setup");
     forest->build_ghost_layer();
@@ -933,6 +1003,29 @@ namespace PhaseSpaceRTE
     mpx_all = Utilities::MPI::max(mpx_all, comm);
     mps_all = Utilities::MPI::max(mps_all, comm);
     build_angular_data();
+    // the frequency factor: the mass matrix and the row sums of the basis on
+    // the reference box (the width of the box multiplies them)
+    nu_mass.assign(1, 1.0);
+    nu_row.assign(1, 1.0);
+    if constexpr (dn >= 1)
+    {
+      const unsigned int   nN = base_fe().nN;
+      const dealii::QGauss<1> qn(prm.pn + 1);
+      nu_mass.assign(nN * nN, 0.0);
+      nu_row.assign(nN, 0.0);
+      std::vector<double> v(nN);
+      for (unsigned int k = 0; k < qn.size(); ++k)
+      {
+        double xi[1] = {qn.point(k)[0]};
+        base_fe().fe.N.values(xi, v.data());
+        for (unsigned int i = 0; i < nN; ++i)
+        {
+          nu_row[i] += qn.weight(k) * v[i];
+          for (unsigned int j = 0; j < nN; ++j)
+            nu_mass[i * nN + j] += qn.weight(k) * v[i] * v[j];
+        }
+      }
+    }
     // the leaves holding reflected / refracted directions join the ghost layer
     {
       std::vector<CellD> points;
@@ -971,21 +1064,27 @@ namespace PhaseSpaceRTE
     if (old.size() == solution.size() && old.locally_owned_size() == solution.locally_owned_size())
       solution.copy_locally_owned_data_from(old);
     rhs.reinit(partitioner);
-    build_moment_mesh();
-    build_brdf();
+    // the moment mesh and the BRDF walls are across the frequency: they are
+    // not built with a frequency axis (dn >= 1)
+    if constexpr (dn == 0)
+      {
+        build_moment_mesh();
+        build_brdf();
+      }
   }
 
 
-  template <int dx, int ds>
-  void Problem<dx, ds>::build_angular_data()
+  template <int dx, int ds, int dn>
+  void Problem<dx, ds, dn>::build_angular_data()
   {
-    std::map<std::pair<hf::Cell<ds>, unsigned int>, int32_t> index;
+    std::map<AngKey, int32_t> index;
     ang.clear();
     ang_of.resize(forest->n_local());
     for (int32_t i = 0; i < forest->n_local(); ++i)
     {
       const ElementFE &E   = efe(i);
-      const auto       key = std::make_pair(ps.angular_cell(forest->local_cell(i)), E.ps);
+      const auto key = std::make_tuple(ps.angular_cell(forest->local_cell(i)),
+                                       ps.nu_cell(forest->local_cell(i)), E.ps, E.pn);
       const auto       it  = index.find(key);
       if (it != index.end())
       {
@@ -1003,8 +1102,8 @@ namespace PhaseSpaceRTE
   // directions, basis values and derivatives; with full also the moments
   // \int_S R_k psi_j and the fine rule for the inflow data (the local
   // problems of the estimators need neither)
-  template <int dx, int ds>
-  void Problem<dx, ds>::make_angular_data(const CellD &c, const ElementFE &E, AngularData &A, const bool full) const
+  template <int dx, int ds, int dn>
+  void Problem<dx, ds, dn>::make_angular_data(const CellD &c, const ElementFE &E, AngularData &A, const bool full) const
   {
     const SphericalHarmonics &Y = *data.harmonics;
     {
@@ -1149,8 +1248,8 @@ namespace PhaseSpaceRTE
 
   // The union of the spatial factors of all elements, with all ancestors:
   // a tree per coarse spatial cell whose leaves refine every spatial factor.
-  template <int dx, int ds>
-  void Problem<dx, ds>::build_moment_mesh()
+  template <int dx, int ds, int dn>
+  void Problem<dx, ds, dn>::build_moment_mesh()
   {
     using CellX = hf::Cell<dx>;
     std::vector<CellX> mine;
@@ -1270,7 +1369,7 @@ namespace PhaseSpaceRTE
     for (size_t p = 0; p < mnodes.size(); ++p)
       for (int f = 0; f < 2 * dx; ++f)
       {
-        const int t = ps.index.tree(mnodes[p].tree, 0);
+        const int t = ps.tree(mnodes[p].tree, 0, 0);
         if (mnodes[p].touches_root_face(f) && ps.connectivity->neighbor(t, f).tree < 0 &&
             (optics.diffuse(ps.connectivity->boundary_id(t, f)) || optics.brdf(ps.connectivity->boundary_id(t, f))))
           mbslot[p][f] = n_bslots++;
@@ -1286,7 +1385,7 @@ namespace PhaseSpaceRTE
           if (mbslot[p][f] >= 0)
           {
             CellD c;
-            c.tree  = ps.index.tree(mnodes[p].tree, 0);
+            c.tree  = ps.tree(mnodes[p].tree, 0, 0);
             c.level = mnodes[p].level;
             for (int d = 0; d < dx; ++d)
               c.x[d] = mnodes[p].x[d];
@@ -1392,7 +1491,7 @@ namespace PhaseSpaceRTE
     for (size_t l = 0; l < mleaves.size(); ++l)
     {
       CellD c;
-      c.tree  = ps.index.tree(mnodes[mleaves[l]].tree, 0);
+      c.tree  = ps.tree(mnodes[mleaves[l]].tree, 0, 0);
       c.level = mnodes[mleaves[l]].level;
       for (int d = 0; d < dx; ++d)
         c.x[d] = mnodes[mleaves[l]].x[d];
@@ -1415,8 +1514,8 @@ namespace PhaseSpaceRTE
   }
 
 
-  template <int dx, int ds>
-  int Problem<dx, ds>::face_kind(const CellD &c, const int f, int &bid) const
+  template <int dx, int ds, int dn>
+  int Problem<dx, ds, dn>::face_kind(const CellD &c, const int f, int &bid) const
   {
     bid = -1;
     if (!c.touches_root_face(f))
@@ -1448,8 +1547,8 @@ namespace PhaseSpaceRTE
   //  wall:      rho I(x, s_r), rho = rho_s or Fresnel towards n_ext, plus the
   //             transmitted exterior intensity (returned in ext)
   //  interface: rho_k I_k(x, s_r) + tau_j (n_k / n_j)^2 I_j(x, s_i)
-  template <int dx, int ds>
-  void Problem<dx, ds>::face_couplings(const CellD &c, const int f, const int kind, const int bid,
+  template <int dx, int ds, int dn>
+  void Problem<dx, ds, dn>::face_couplings(const CellD &c, const int f, const int kind, const int bid,
                                        const std::array<double, D> &xi, const Point<dx> &x,
                                        const Tensor<1, 3> &nn, const double phi, const double mu,
                                        std::vector<Coupling> &out, double &ext) const
@@ -1487,8 +1586,11 @@ namespace PhaseSpaceRTE
       }
       cp.X[dx]     = e[0] * hf::root_len;
       cp.X[dx + 1] = e[1] * hf::root_len;
+      if constexpr (dn >= 1) // the frequency coordinate of the point: the
+        cp.X[dx + ds] = c.x[dx + ds] + xi[dx + ds] * double(c.length());
+      const int tn = ps.tree_n(c.tree);
       cp.point.level = hf::max_level;
-      cp.point.tree  = ps.index.tree(tx, tb);
+      cp.point.tree  = ps.tree(tx, tb, tn);
       for (int d = 0; d < D; ++d)
         cp.point.x[d] = int32_t(std::min<double>(std::max(std::floor(cp.X[d]), 0.0), hf::root_len - 1.0));
       out.push_back(cp);
@@ -1517,9 +1619,9 @@ namespace PhaseSpaceRTE
   // The inflow quadrature points of face f of element i with their
   // couplings: fn(xi, x, weight = -(s.n) dA dOmega, phi, mu, couplings, ext).
   // Rules finer than on plain faces (the targets change leaf within the face).
-  template <int dx, int ds>
+  template <int dx, int ds, int dn>
   template <typename F>
-  void Problem<dx, ds>::for_each_coupling_point(const int32_t i, const int f, const int kind, const int bid,
+  void Problem<dx, ds, dn>::for_each_coupling_point(const int32_t i, const int f, const int kind, const int bid,
                                                 F &&fn) const
   {
     const CellD &      c   = forest->local_cell(i);
@@ -1578,8 +1680,8 @@ namespace PhaseSpaceRTE
   }
 
 
-  template <int dx, int ds>
-  void Problem<dx, ds>::assemble()
+  template <int dx, int ds, int dn>
+  void Problem<dx, ds, dn>::assemble()
   {
     TimerOutput::Scope t(timer, "assemble");
     const int32_t      N = forest->n_local();
@@ -1627,11 +1729,17 @@ namespace PhaseSpaceRTE
           E->fe.X.values(xi, V.val[q].data(), V.grad[q].data());
         }
       }
-    const unsigned int mN_ = mX_ * mS_;
+    unsigned int       mNN_ = 1;
+    for (const auto &E : fes)
+      if (E)
+        mNN_ = std::max(mNN_, E->nN);
+    const unsigned int mN_ = mX_ * mS_ * mNN_;
     const QIterated<1>     qt_fine(QGauss<1>(3), 4);
+    const QGauss<1>        qn(prm.pn + 1); // the rule of the frequency factor
     const double           beta = data.beta;
     const bool             searchlight = data.test_case == ProblemData<dx>::Case::searchlight;
     std::vector<double>    vx(mX_), vs(mS_), vxg(mX_), vsg(mS_), vc(mN_), vg(mN_);
+    std::vector<double>    vn(mNN_, 1.0), vng(mNN_, 1.0); // the frequency basis
     std::vector<Tensor<1, dx>> gx(mX_);
     std::vector<double>    G(mX_ * mX_), A(size_t(mN_) * mN_);
     std::vector<hf::FaceNeighbor<D>> nbs;
@@ -1646,7 +1754,10 @@ namespace PhaseSpaceRTE
       const Geo          g  = geo(c);
       const AngularData &AD = ang[ang_of[i]];
       const ElementFE &  E  = efe(i);
-      const unsigned int nX = E.nX, nS = E.nS, n = E.n;
+      const unsigned int nX = E.nX, nS = E.nS, nN = E.nN, n = E.n;
+      // the frequency factor: the physical width of the frequency box of the
+      // element (the measure of the factor; 1 without a frequency axis)
+      const double       dnu = ps.nu_width(c);
       const auto &       face_dofs = E.face_dofs;
       const QGauss<dx> & qvol      = vrules[E.px]->q;
       const auto &       qx_val    = vrules[E.px]->val;
@@ -1723,9 +1834,11 @@ namespace PhaseSpaceRTE
             for (unsigned int is = 0; is < nS; ++is)
               for (unsigned int jx = 0; jx < nX; ++jx)
               {
-                const double gij = AD.w[a] * psi[is] * G[ix * nX + jx];
+                const double gij = AD.w[a] * psi[is] * G[ix * nX + jx] * dnu;
                 for (unsigned int js = 0; js < nS; ++js)
-                  A[(ix * nS + is) * n + jx * nS + js] += gij * psi[js];
+                  for (unsigned int in = 0; in < nN; ++in)
+                    for (unsigned int jn = 0; jn < nN; ++jn)
+                      A[E.dof(ix, is, in) * n + E.dof(jx, js, jn)] += gij * psi[js] * nu_mass[in * nN + jn];
               }
         }
         else
@@ -1758,14 +1871,17 @@ namespace PhaseSpaceRTE
         if (!box_source.empty())
           for (unsigned int ix = 0; ix < nX; ++ix)
             for (unsigned int is = 0; is < nS; ++is)
-              b[ix * nS + is] += AD.w[a] * box_source[ix] * psi[is];
+              for (unsigned int in = 0; in < nN; ++in)
+                b[E.dof(ix, is, in)] += AD.w[a] * box_source[ix] * psi[is] * dnu * nu_row[in];
         for (unsigned int q = 0; q < qvol.size() && box_source.empty(); ++q)
         {
           const double src = source_value(xq[q], AD.phi[a], AD.mu[a], mat);
           if (src != 0.0)
             for (unsigned int ix = 0; ix < nX; ++ix)
               for (unsigned int is = 0; is < nS; ++is)
-                b[ix * nS + is] += JxW[q] * AD.w[a] * src * qx_val[q][ix] * psi[is];
+                for (unsigned int in = 0; in < nN; ++in)
+                  b[E.dof(ix, is, in)] +=
+                    JxW[q] * AD.w[a] * src * qx_val[q][ix] * psi[is] * dnu * nu_row[in];
         }
       }
 
@@ -1787,9 +1903,12 @@ namespace PhaseSpaceRTE
                 const double mu, const std::vector<Coupling> &cps, const double ext) {
               E.fe.X.values(xi.data(), vx.data());
               E.fe.S.values(xi.data() + dx, vs.data());
+              if constexpr (dn >= 1)
+                E.fe.N.values(xi.data() + dx + ds, vn.data());
               for (unsigned int ix = 0; ix < nX; ++ix)
                 for (unsigned int is = 0; is < nS; ++is)
-                  vc[ix * nS + is] = vx[ix] * vs[is];
+                  for (unsigned int in = 0; in < nN; ++in)
+                    vc[E.dof(ix, is, in)] = vx[ix] * vs[is] * vn[in];
               const auto &rows = face_dofs[f];
               for (const unsigned int a : rows)
                 for (const unsigned int bb : rows)
@@ -1810,6 +1929,8 @@ namespace PhaseSpaceRTE
                   xg[d] = (cp.X[d] - gc.x[d]) / double(gc.length());
                 Eg.fe.X.values(xg, vxg.data());
                 Eg.fe.S.values(xg + dx, vsg.data());
+                if constexpr (dn >= 1)
+                  Eg.fe.N.values(xg + dx + ds, vng.data());
                 const auto &cols = Eg.face_dofs[cp.fcol];
                 if (optics.mms)
                   gdata -= cp.coef * optics.exact(x, cp.phi, cp.mu);
@@ -1817,7 +1938,11 @@ namespace PhaseSpaceRTE
                 {
                   for (const unsigned int a : rows)
                     for (const unsigned int jb : cols)
-                      A[a * n + jb] -= ww * cp.coef * vc[a] * vxg[jb / nS] * vsg[jb % nS];
+                    {
+                      unsigned int jx, js, jn;
+                      Eg.split(jb, jx, js, jn);
+                      A[a * n + jb] -= ww * cp.coef * vc[a] * vxg[jx] * vsg[js] * vng[jn];
+                    }
                   continue;
                 }
                 auto &Bk = blocks[{L.ghost ? -L.index - 1 : L.index, cp.fcol}];
@@ -1826,7 +1951,11 @@ namespace PhaseSpaceRTE
                 {
                   const double va = ww * cp.coef * vc[rows[ia]];
                   for (unsigned int jb = 0; jb < cols.size(); ++jb)
-                    Bk[ia * cols.size() + jb] -= va * vxg[cols[jb] / Eg.nS] * vsg[cols[jb] % Eg.nS];
+                  {
+                    unsigned int jx, js, jn;
+                    Eg.split(cols[jb], jx, js, jn);
+                    Bk[ia * cols.size() + jb] -= va * vxg[jx] * vsg[js] * vng[jn];
+                  }
                 }
               }
               if (gdata != 0.0)
@@ -1863,8 +1992,8 @@ namespace PhaseSpaceRTE
           const ElementFE &En  = nbs.empty() ? E : nb_fe(nbs[p]);
           B.assign(face_dofs[f].size() * En.face_dofs[nfc].size(), 0.0);
           bool any = false;
-          // tensor rule: tangential x axes (qt), angular axes (qs); the
-          // higher degree of the two sides
+          // tensor rule: tangential x axes (qt), angular axes (qs), frequency
+          // axes (qn); the higher degree of the two sides
           const QGauss<1> &qt = gauss[std::max(E.px, En.px) + 1], &qs = gauss[std::max(E.ps, En.ps) + 2];
           int          ntan = 0;
           unsigned int nq   = 1;
@@ -1873,7 +2002,7 @@ namespace PhaseSpaceRTE
             if (d != nrm)
             {
               axes[ntan++] = d;
-              nq *= d < dx ? qt.size() : qs.size();
+              nq *= d < dx ? qt.size() : (d < dx + ds ? qs.size() : qn.size());
             }
           for (unsigned int q = 0; q < nq; ++q)
           {
@@ -1884,11 +2013,13 @@ namespace PhaseSpaceRTE
             for (int k = 0; k < ntan; ++k)
             {
               const int        d    = axes[k];
-              const QGauss<1> &rule = d < dx ? qt : qs;
+              const QGauss<1> &rule = d < dx ? qt : (d < dx + ds ? qs : qn);
               const unsigned   m    = r % rule.size();
               r /= rule.size();
               xi[d] = lo[d] + (hi[d] - lo[d]) * rule.point(m)[0];
-              w *= rule.weight(m) * (hi[d] - lo[d]);
+              // the measure of the frequency factor is the physical width of
+              // its box (the reference width of the axis is 1)
+              w *= rule.weight(m) * (d < dx + ds ? (hi[d] - lo[d]) : dnu);
             }
             Point<dx>     x;
             Tensor<2, dx> J;
@@ -1905,9 +2036,12 @@ namespace PhaseSpaceRTE
             const double ww = -sn * w * (AD.hi[0] - AD.lo[0]) * (AD.hi[1] - AD.lo[1]);
             E.fe.X.values(xi.data(), vx.data());
             E.fe.S.values(xi.data() + dx, vs.data());
+            if constexpr (dn >= 1)
+              E.fe.N.values(xi.data() + dx + ds, vn.data());
             for (unsigned int ix = 0; ix < nX; ++ix)
               for (unsigned int is = 0; is < nS; ++is)
-                vc[ix * nS + is] = vx[ix] * vs[is];
+                for (unsigned int in = 0; in < nN; ++in)
+                  vc[E.dof(ix, is, in)] = vx[ix] * vs[is] * vn[in];
             for (const unsigned int a : face_dofs[f])
               for (const unsigned int bb : face_dofs[f])
                 A[a * n + bb] += ww * vc[a] * vc[bb];
@@ -1916,12 +2050,18 @@ namespace PhaseSpaceRTE
               const auto xn = nbs[p].map(xi);
               En.fe.X.values(xn.data(), vxg.data());
               En.fe.S.values(xn.data() + dx, vsg.data());
+              if constexpr (dn >= 1)
+                En.fe.N.values(xn.data() + dx + ds, vng.data());
               const auto &cols = En.face_dofs[nfc];
               for (unsigned int ia = 0; ia < face_dofs[f].size(); ++ia)
               {
                 const double va = ww * vc[face_dofs[f][ia]];
                 for (unsigned int jb = 0; jb < cols.size(); ++jb)
-                  B[ia * cols.size() + jb] -= va * vxg[cols[jb] / En.nS] * vsg[cols[jb] % En.nS];
+                {
+                  unsigned int jx, js, jn;
+                  En.split(cols[jb], jx, js, jn);
+                  B[ia * cols.size() + jb] -= va * vxg[jx] * vsg[js] * vng[jn];
+                }
               }
               any = true;
             }
@@ -1945,6 +2085,12 @@ namespace PhaseSpaceRTE
         unsigned int nqx = 1;
         for (int d = 0; d < dx - 1; ++d)
           nqx *= qx1.size();
+        // the frequency direction of the face: no flux across it, but the
+        // measure of the face carries the width of the frequency box
+        unsigned int nqn = 1;
+        if constexpr (dn >= 1)
+          nqn = qn.size();
+        nqx *= nqn;
         for (unsigned int q = 0; q < nqx; ++q)
         {
           double       xi[D];
@@ -1960,6 +2106,13 @@ namespace PhaseSpaceRTE
               xi[d] = qx1.point(m)[0];
               w *= qx1.weight(m);
             }
+          if constexpr (dn >= 1)
+            {
+              const unsigned m = r % qn.size();
+              r /= qn.size();
+              xi[dx + ds] = qn.point(m)[0];
+              w *= qn.weight(m) * dnu;
+            }
           Point<dx>     x;
           Tensor<2, dx> J;
           map(g, xi, x, J);
@@ -1968,6 +2121,8 @@ namespace PhaseSpaceRTE
           for (int a = 0; a < dx; ++a)
             N[a] = sign * cof[a][nrm];
           E.fe.X.values(xi, vx.data());
+          if constexpr (dn >= 1)
+            E.fe.N.values(xi + dx + ds, vn.data());
           for (unsigned int a = 0; a < AD.fw.size(); ++a)
           {
             const double sn = AD.fs[a] * N;
@@ -1980,16 +2135,19 @@ namespace PhaseSpaceRTE
             const double *psi = &AD.fpsi[a * nS];
             for (unsigned int ix = 0; ix < nX; ++ix)
               for (unsigned int is = 0; is < nS; ++is)
-                b[ix * nS + is] += ww * vx[ix] * psi[is];
+                for (unsigned int in = 0; in < nN; ++in)
+                  b[E.dof(ix, is, in)] += ww * vx[ix] * psi[is] * vn[in];
           }
         }
       }
 
       // graded index: upwind flux on the angular faces, inflow where the
       // angular velocity (dphi/ds, dmu/ds) points into the element; the sign
-      // is taken per quadrature point (it changes within a face)
+      // is taken per quadrature point (it changes within a face). The
+      // frequency faces (dn >= 1) carry no flux and no inflow data: they are
+      // not part of the loop.
       if (optics.graded)
-        for (int f = 2 * dx; f < 2 * D; ++f)
+        for (int f = 2 * dx; f < 2 * dx + 2 * ds; ++f)
         {
           forest->face_neighbors(i, f, nbs); // empty at mu = mu_min, 1: no flux there
           const int    a_n  = f / 2 - dx;   // 0: face phi = const, 1: mu = const
@@ -2123,8 +2281,8 @@ namespace PhaseSpaceRTE
   // couplings (Kahn); cycles (faces where s.n changes sign within S on
   // distorted meshes) are broken at the waiting element of smallest
   // priority = mean direction . centre.
-  template <int dx, int ds>
-  void Problem<dx, ds>::build_sweep_order()
+  template <int dx, int ds, int dn>
+  void Problem<dx, ds, dn>::build_sweep_order()
   {
     TimerOutput::Scope   t(timer, "sweep schedule");
     const int32_t        N = forest->n_local();
@@ -2224,8 +2382,8 @@ namespace PhaseSpaceRTE
   // of the waiting element of smallest priority are lagged, as in the local
   // ordering. Without cycles (axis-parallel faces) the parallel sweep is
   // the exact inverse of the block-triangular A on any partition.
-  template <int dx, int ds>
-  void Problem<dx, ds>::build_parallel_sweep(const std::vector<int32_t> &pos,
+  template <int dx, int ds, int dn>
+  void Problem<dx, ds, dn>::build_parallel_sweep(const std::vector<int32_t> &pos,
                                              const std::vector<double> & prio)
   {
     const int32_t      N  = forest->n_local();
@@ -2502,8 +2660,8 @@ namespace PhaseSpaceRTE
   }
 
 
-  template <int dx, int ds>
-  void Problem<dx, ds>::vmult(VectorType &dst, const VectorType &src) const
+  template <int dx, int ds, int dn>
+  void Problem<dx, ds, dn>::vmult(VectorType &dst, const VectorType &src) const
   {
     src.update_ghost_values();
     const int32_t N     = forest->n_local();
@@ -2550,8 +2708,8 @@ namespace PhaseSpaceRTE
 
 
   // y_i = A_ii^{-1} (r_i - sum over honored inflow couplings A_ij y_j)
-  template <int dx, int ds>
-  void Problem<dx, ds>::solve_element(const int32_t i, double *y, const double *r) const
+  template <int dx, int ds, int dn>
+  void Problem<dx, ds, dn>::solve_element(const int32_t i, double *y, const double *r) const
   {
     const ElementFE &E  = efe(i);
     const unsigned   n  = E.n;
@@ -2587,8 +2745,8 @@ namespace PhaseSpaceRTE
   // by other ranks in small batches as they are computed, and receive
   // whatever arrives in between. The result does not depend on the timing:
   // every honored coupling is waited for, lagged ones are never read.
-  template <int dx, int ds>
-  void Problem<dx, ds>::sweep(VectorType &dst, const VectorType &src) const
+  template <int dx, int ds, int dn>
+  void Problem<dx, ds, dn>::sweep(VectorType &dst, const VectorType &src) const
   {
     double *      y   = dst.begin();
     const double *r   = src.begin();
@@ -2701,8 +2859,8 @@ namespace PhaseSpaceRTE
 
   // coef[node][ix][k] = \int R_k u(x, s) ds at the nodes of every moment
   // mesh node, pushed down to the leaves (exact: nested Q1 spaces)
-  template <int dx, int ds>
-  void Problem<dx, ds>::compute_moment_coefficients(const VectorType &src, std::vector<double> &coef) const
+  template <int dx, int ds, int dn>
+  void Problem<dx, ds, dn>::compute_moment_coefficients(const VectorType &src, std::vector<double> &coef) const
   {
     const double        factor = ProblemData<dx>::mu_symmetric ? 2.0 : 1.0;
     const unsigned int  nX     = nXm;
@@ -2753,8 +2911,8 @@ namespace PhaseSpaceRTE
 
 
   // dst -= rho_d / pi \int_S (s.n)_- psi \int_F q phi dA, q = outgoing flux
-  template <int dx, int ds>
-  void Problem<dx, ds>::apply_diffuse(const VectorType &src, VectorType &dst) const
+  template <int dx, int ds, int dn>
+  void Problem<dx, ds, dn>::apply_diffuse(const VectorType &src, VectorType &dst) const
   {
     const unsigned int  nXf    = mxface[0].size();
     const double        factor = ProblemData<dx>::mu_symmetric ? 2.0 : 1.0;
@@ -2840,8 +2998,8 @@ namespace PhaseSpaceRTE
   // matrix, 3x3 Gauss, on walls with specular couplings that of
   // for_each_coupling_point, so that I = 1 is reproduced with the emission
   // 1 - albedo)
-  template <int dx, int ds>
-  void Problem<dx, ds>::build_brdf()
+  template <int dx, int ds, int dn>
+  void Problem<dx, ds, dn>::build_brdf()
   {
     bcells.clear();
     bfaces.clear();
@@ -2850,7 +3008,7 @@ namespace PhaseSpaceRTE
         for (int f = 0; f < 2 * dx; ++f)
         {
           CellD c;
-          c.tree = ps.index.tree(t, 0);
+          c.tree = ps.tree(t, 0, 0);
           if (ps.connectivity->neighbor(c.tree, f).tree >= 0 ||
               !optics.brdf(ps.connectivity->boundary_id(c.tree, f)))
             continue;
@@ -3024,8 +3182,8 @@ namespace PhaseSpaceRTE
   // mesh, m_k(x) the panel moments of I(x, .) (k < brdf_K; k = brdf_K: the
   // outgoing flux \int (s.n)_+ I ds), gathered from the elements and pushed
   // down to the leaves (exact: nested Q1 traces)
-  template <int dx, int ds>
-  void Problem<dx, ds>::brdf_traces(const VectorType &src, std::vector<double> &integ) const
+  template <int dx, int ds, int dn>
+  void Problem<dx, ds, dn>::brdf_traces(const VectorType &src, std::vector<double> &integ) const
   {
     const unsigned int  nXf = mxface[0].size(), K1 = brdf_K + 1;
     const double        factor = ProblemData<dx>::mu_symmetric ? 2.0 : 1.0;
@@ -3117,8 +3275,8 @@ namespace PhaseSpaceRTE
 
 
   // dst -= \int_F \int_S (s.n)_- psi_j phi_a sum_k F(s, s'_k) m_k dA ds
-  template <int dx, int ds>
-  void Problem<dx, ds>::apply_brdf(const VectorType &src, VectorType &dst) const
+  template <int dx, int ds, int dn>
+  void Problem<dx, ds, dn>::apply_brdf(const VectorType &src, VectorType &dst) const
   {
     std::vector<double> integ, Ib;
     brdf_traces(src, integ);
@@ -3149,8 +3307,8 @@ namespace PhaseSpaceRTE
   // Energy balance of the BRDF walls: the incident flux \int\int (s.n)_+ I
   // (exact on the angular cells, and with the hemisphere rule) and the
   // reflected flux into the domain (with the inflow rule of the matrix)
-  template <int dx, int ds>
-  void Problem<dx, ds>::brdf_balance() const
+  template <int dx, int ds, int dn>
+  void Problem<dx, ds, dn>::brdf_balance() const
   {
     std::vector<double> integ, Ib;
     brdf_traces(solution, integ);
@@ -3193,8 +3351,8 @@ namespace PhaseSpaceRTE
 
 
   // dst = S src: sigma_s sum_k A_l/(2l+1) \int_S R_k psi \int_K M_k phi
-  template <int dx, int ds>
-  void Problem<dx, ds>::apply_scattering(const VectorType &src, VectorType &dst) const
+  template <int dx, int ds, int dn>
+  void Problem<dx, ds, dn>::apply_scattering(const VectorType &src, VectorType &dst) const
   {
     std::vector<double> coef;
     compute_moment_coefficients(src, coef);
@@ -3250,41 +3408,41 @@ namespace PhaseSpaceRTE
   }
 
 
-  template <int dx, int ds>
+  template <int dx, int ds, int dn>
   struct SystemOperator
   {
     static constexpr int    nds = ds; // angular dimension of the operator
-    const Problem<dx, ds> &p;
+    const Problem<dx, ds, dn> &p;
     void                    vmult(VectorType &dst, const VectorType &src) const
     {
       p.vmult(dst, src);
     }
   };
-  template <int dx, int ds>
+  template <int dx, int ds, int dn>
   struct Preconditioner
   {
     static constexpr int    nds = ds; // angular dimension of the operator
-    const Problem<dx, ds> &p;
+    const Problem<dx, ds, dn> &p;
     void                    vmult(VectorType &dst, const VectorType &src) const
     {
       p.precondition(dst, src);
     }
   };
-  template <int dx, int ds>
+  template <int dx, int ds, int dn>
   struct MirrorOperator
   {
     static constexpr int    nds = ds; // angular dimension of the operator
-    const Problem<dx, ds> &p;
+    const Problem<dx, ds, dn> &p;
     void                    vmult(Vector<double> &dst, const Vector<double> &src) const
     {
       p.mirror_vmult(dst, src);
     }
   };
-  template <int dx, int ds>
+  template <int dx, int ds, int dn>
   struct MirrorSweep
   {
     static constexpr int    nds = ds; // angular dimension of the operator
-    const Problem<dx, ds> &p;
+    const Problem<dx, ds, dn> &p;
     void                    vmult(Vector<double> &dst, const Vector<double> &src) const
     {
       p.mirror_sweep(dst, src);
@@ -3421,8 +3579,8 @@ namespace PhaseSpaceRTE
   // The coarse space of coarse=mirror (see MirrorCoarse): mirror axes,
   // boxes, Galerkin operator on rank 0, groups of mirror images and the
   // order of the coarse sweep
-  template <int dx, int ds>
-  void Problem<dx, ds>::setup_mirror()
+  template <int dx, int ds, int dn>
+  void Problem<dx, ds, dn>::setup_mirror()
   {
     TimerOutput::Scope t(timer, "coarse space");
     Timer              clock;
@@ -3791,8 +3949,8 @@ namespace PhaseSpaceRTE
 
 
   // the box containing the projection of c
-  template <int dx, int ds>
-  int32_t Problem<dx, ds>::mirror_box(const CellD &c) const
+  template <int dx, int ds, int dn>
+  int32_t Problem<dx, ds, dn>::mirror_box(const CellD &c) const
   {
     CellD p = c;
     for (int d = 0; d < dx; ++d)
@@ -3811,8 +3969,8 @@ namespace PhaseSpaceRTE
 
   // P[a * nb + b] = coarse basis function b of the box at the node a of
   // element c: constant along the mirror axes, Q1 in the other coordinates
-  template <int dx, int ds>
-  void Problem<dx, ds>::mirror_prolongation(const CellD &c, const int32_t box, double *P) const
+  template <int dx, int ds, int dn>
+  void Problem<dx, ds, dn>::mirror_prolongation(const CellD &c, const int32_t box, double *P) const
   {
     const ElementFE &  E0    = base_fe();
     const unsigned int nX = E0.nX, nS = E0.nS;
@@ -3846,8 +4004,8 @@ namespace PhaseSpaceRTE
 
 
   // rc = P^T r on rank 0 (the coarse test functions are sums of fine ones)
-  template <int dx, int ds>
-  void Problem<dx, ds>::mirror_restrict(const VectorType &r, Vector<double> &rc) const
+  template <int dx, int ds, int dn>
+  void Problem<dx, ds, dn>::mirror_restrict(const VectorType &r, Vector<double> &rc) const
   {
     const unsigned int  nb = mirror->nb, n = base_fe().n;
     std::vector<double> P(n * nb);
@@ -3868,8 +4026,8 @@ namespace PhaseSpaceRTE
 
 
   // z = P ec (ec on all ranks)
-  template <int dx, int ds>
-  void Problem<dx, ds>::mirror_prolongate(const Vector<double> &ec, VectorType &z) const
+  template <int dx, int ds, int dn>
+  void Problem<dx, ds, dn>::mirror_prolongate(const Vector<double> &ec, VectorType &z) const
   {
     const unsigned int  nb = mirror->nb, n = base_fe().n;
     std::vector<double> P(n * nb);
@@ -3892,8 +4050,8 @@ namespace PhaseSpaceRTE
 
   // y = -P^T (S + D) P x on rank 0 (D: diffuse and BRDF walls), x given by
   // rank 0 (all ranks call this)
-  template <int dx, int ds>
-  void Problem<dx, ds>::mirror_fine(const Vector<double> &x, Vector<double> &y) const
+  template <int dx, int ds, int dn>
+  void Problem<dx, ds, dn>::mirror_fine(const Vector<double> &x, Vector<double> &y) const
   {
     Vector<double> xa(mirror->size);
     if (rank == 0)
@@ -3916,8 +4074,8 @@ namespace PhaseSpaceRTE
 
 
   // dst = P^T (A - S) P src (rank 0; the other ranks wait in mirror_solve)
-  template <int dx, int ds>
-  void Problem<dx, ds>::mirror_vmult(Vector<double> &dst, const Vector<double> &src) const
+  template <int dx, int ds, int dn>
+  void Problem<dx, ds, dn>::mirror_vmult(Vector<double> &dst, const Vector<double> &src) const
   {
     const MirrorCoarse &M  = *mirror;
     const unsigned int  nb = M.nb;
@@ -3947,8 +4105,8 @@ namespace PhaseSpaceRTE
 
 
   // block Gauss-Seidel sweep over the groups of the coarse operator (rank 0)
-  template <int dx, int ds>
-  void Problem<dx, ds>::mirror_sweep(Vector<double> &y, const Vector<double> &r) const
+  template <int dx, int ds, int dn>
+  void Problem<dx, ds, dn>::mirror_sweep(Vector<double> &y, const Vector<double> &r) const
   {
     const MirrorCoarse &M  = *mirror;
     const unsigned int  nb = M.nb;
@@ -3985,8 +4143,8 @@ namespace PhaseSpaceRTE
 
   // ec = (P^T (A - S) P)^{-1} rc: FGMRES on rank 0 (rc there), ec on all
   // ranks; the other ranks serve the fine terms of mirror_vmult meanwhile
-  template <int dx, int ds>
-  void Problem<dx, ds>::mirror_solve(Vector<double> &ec, const Vector<double> &rc) const
+  template <int dx, int ds, int dn>
+  void Problem<dx, ds, dn>::mirror_solve(Vector<double> &ec, const Vector<double> &rc) const
   {
     ++mirror->n_solves;
     ec.reinit(mirror->size);
@@ -3995,7 +4153,7 @@ namespace PhaseSpaceRTE
     {
       SolverControl control(5000, prm.coarse_tol * rc.l2_norm());
       if (rc.l2_norm() > 0)
-        fgmres<ds>(MirrorOperator<dx, ds>{*this}, ec, rc, MirrorSweep<dx, ds>{*this}, control, 100, false);
+        fgmres<ds>(MirrorOperator<dx, ds, dn>{*this}, ec, rc, MirrorSweep<dx, ds, dn>{*this}, control, 100, false);
       mirror->n_inner += control.last_step();
       int go = 0;
       if (fine)
@@ -4018,8 +4176,8 @@ namespace PhaseSpaceRTE
   // Without a coarse space: one transport sweep. With coarse=mirror: the
   // coarse correction first (exact if the residual is mirror-invariant), then
   // a sweep on the remaining residual.
-  template <int dx, int ds>
-  void Problem<dx, ds>::precondition(VectorType &dst, const VectorType &src) const
+  template <int dx, int ds, int dn>
+  void Problem<dx, ds, dn>::precondition(VectorType &dst, const VectorType &src) const
   {
     if (!mirror)
     {
@@ -4038,8 +4196,8 @@ namespace PhaseSpaceRTE
   }
 
 
-  template <int dx, int ds>
-  unsigned int Problem<dx, ds>::solve()
+  template <int dx, int ds, int dn>
+  unsigned int Problem<dx, ds, dn>::solve()
   {
     TimerOutput::Scope t(timer, "solve");
     // the exactly representable cases start from zero (the transferred
@@ -4056,7 +4214,7 @@ namespace PhaseSpaceRTE
     if (prm.coarse == "mirror")
       setup_mirror();
     SolverControl control(prm.max_its, prm.tol * bnorm);
-    fgmres<ds>(SystemOperator<dx, ds>{*this}, solution, rhs, Preconditioner<dx, ds>{*this}, control, 98);
+    fgmres<ds>(SystemOperator<dx, ds, dn>{*this}, solution, rhs, Preconditioner<dx, ds, dn>{*this}, control, 98);
     return control.last_step();
   }
 
@@ -4091,21 +4249,21 @@ namespace PhaseSpaceRTE
   // data were exact (energy-type Pythagoras of nested Galerkin spaces).
   // ---------------------------------------------------------------------
 
-  template <int dx, int ds>
+  template <int dx, int ds, int dn>
   struct TransposedOperator
   {
     static constexpr int    nds = ds; // angular dimension of the operator
-    const Problem<dx, ds> &p;
+    const Problem<dx, ds, dn> &p;
     void                    vmult(VectorType &dst, const VectorType &src) const
     {
       p.vmult_T(dst, src);
     }
   };
-  template <int dx, int ds>
+  template <int dx, int ds, int dn>
   struct TransposedSweep
   {
     static constexpr int    nds = ds; // angular dimension of the operator
-    const Problem<dx, ds> &p;
+    const Problem<dx, ds, dn> &p;
     void                    vmult(VectorType &dst, const VectorType &src) const
     {
       p.sweep_T(dst, src);
@@ -4113,8 +4271,8 @@ namespace PhaseSpaceRTE
   };
 
 
-  template <int dx, int ds>
-  bool Problem<dx, ds>::local_problems_ok() const
+  template <int dx, int ds, int dn>
+  bool Problem<dx, ds, dn>::local_problems_ok() const
   {
     return !optics.graded && optics.walls.empty() && !(optics.fresnel_interfaces && optics.n) && !any_scattering &&
            !optics.mms && prm.coarse == "none";
@@ -4125,8 +4283,8 @@ namespace PhaseSpaceRTE
   // of the unit square): the normalisation W and the exact value from the
   // exact scalar flux, in polar coordinates around the centre (40 Gauss
   // points in the radius, 256 / 2048 equal steps in the angle)
-  template <int dx, int ds>
-  void Problem<dx, ds>::setup_qoi()
+  template <int dx, int ds, int dn>
+  void Problem<dx, ds, dn>::setup_qoi()
   {
     if (prm.qoi.empty())
       return;
@@ -4230,8 +4388,8 @@ namespace PhaseSpaceRTE
 
   // jx[ix] = (2 /) W \int_c w(x) v_ix(x) dx (2: the symmetric half mu < 0 of
   // the 4D phase space), on 4 x (cell size / width of w) copies of a Gauss rule
-  template <int dx, int ds>
-  void Problem<dx, ds>::qoi_spatial(const CellD &c, const ElementFE &E, double *jx) const
+  template <int dx, int ds, int dn>
+  void Problem<dx, ds, dn>::qoi_spatial(const CellD &c, const ElementFE &E, double *jx) const
   {
     if (qoi.type == 3)
       return far_spatial(c, E, jx);
@@ -4289,8 +4447,8 @@ namespace PhaseSpaceRTE
 
 
   // qoi=far: the exact scalar flux, bilinear on the cell-centred grid
-  template <int dx, int ds>
-  double Problem<dx, ds>::far_exact_at(const Point<dx> &x) const
+  template <int dx, int ds, int dn>
+  double Problem<dx, ds, dn>::far_exact_at(const Point<dx> &x) const
   {
     const int    n = far_n;
     const double u = x[0] * n - 0.5, v = x[1] * n - 0.5;
@@ -4303,8 +4461,8 @@ namespace PhaseSpaceRTE
 
 
   // phi_h at the reference point xi of the moment-mesh node (far_coef)
-  template <int dx, int ds>
-  double Problem<dx, ds>::far_phi_h(const int32_t node, const double *xi) const
+  template <int dx, int ds, int dn>
+  double Problem<dx, ds, dn>::far_phi_h(const int32_t node, const double *xi) const
   {
     std::vector<double> v(nXm);
     mX->values(xi, v.data());
@@ -4318,8 +4476,8 @@ namespace PhaseSpaceRTE
   // efar: phi~ at the reference point xi of a leaf, by Lagrange
   // interpolation of its values at the far_m^dx Gauss points (exact: phi~
   // has degree <= max px + 1 < far_m on the leaf)
-  template <int dx, int ds>
-  double Problem<dx, ds>::far_ref_at(const int32_t leaf, const double *xi) const
+  template <int dx, int ds, int dn>
+  double Problem<dx, ds, dn>::far_ref_at(const int32_t leaf, const double *xi) const
   {
     const QGauss<1> &   g1 = gauss1[far_m];
     const unsigned int  m  = far_m;
@@ -4357,8 +4515,8 @@ namespace PhaseSpaceRTE
   // stored weights (phi_h is a polynomial on each leaf); if k is finer than
   // the moment mesh (children in element problems), on k inside the leaf
   // that contains it. Cached by spatial cell and degree until the next cycle.
-  template <int dx, int ds>
-  void Problem<dx, ds>::far_spatial(const CellD &c, const ElementFE &E, double *jx) const
+  template <int dx, int ds, int dn>
+  void Problem<dx, ds, dn>::far_spatial(const CellD &c, const ElementFE &E, double *jx) const
   {
     using CellX   = hf::Cell<dx>;
     const CellX k = ps.spatial_cell(c);
@@ -4461,8 +4619,8 @@ namespace PhaseSpaceRTE
   // qoi=efar: the forward problem in the enriched space (degrees px + 1,
   // ps + 1 on every element) by forward sweeps of the element problems with
   // the enriched upwind data, as enriched_adjoint() in the reverse direction
-  template <int dx, int ds>
-  void Problem<dx, ds>::enriched_forward()
+  template <int dx, int ds, int dn>
+  void Problem<dx, ds, dn>::enriched_forward()
   {
     TimerOutput::Scope        t(timer, "goal: enriched forward");
     const int32_t             N = forest->n_local();
@@ -4550,8 +4708,8 @@ namespace PhaseSpaceRTE
   // coefficients), efar: u~ and phi~ at the leaf points, the weights
   // s (phi_r - phi_h) at the leaf points and the integrals far_err2,
   // far_est2, far_cross over the leaves
-  template <int dx, int ds>
-  void Problem<dx, ds>::far_prepare()
+  template <int dx, int ds, int dn>
+  void Problem<dx, ds, dn>::far_prepare()
   {
     using CellX = hf::Cell<dx>;
     compute_moment_coefficients(solution, far_coef);
@@ -4626,7 +4784,7 @@ namespace PhaseSpaceRTE
     {
       const int32_t p = mleaves[t];
       CellD         c;
-      c.tree  = ps.index.tree(mnodes[p].tree, 0);
+      c.tree  = ps.tree(mnodes[p].tree, 0, 0);
       c.level = mnodes[p].level;
       for (int d = 0; d < dx; ++d)
         c.x[d] = mnodes[p].x[d];
@@ -4665,8 +4823,8 @@ namespace PhaseSpaceRTE
 
 
   // dst = A^T src (the block part; no scattering / diffuse walls)
-  template <int dx, int ds>
-  void Problem<dx, ds>::vmult_T(VectorType &dst, const VectorType &src) const
+  template <int dx, int ds, int dn>
+  void Problem<dx, ds, dn>::vmult_T(VectorType &dst, const VectorType &src) const
   {
     dst = 0; // with the ghost entries, which collect the couplings to other ranks
     const int32_t N = forest->n_local();
@@ -4706,8 +4864,8 @@ namespace PhaseSpaceRTE
   // over the readers j of i of B_ji^T y_j); couplings to other ranks are
   // dropped (block Jacobi across ranks, FGMRES converges in about as many
   // iterations as rank crossings along the characteristics)
-  template <int dx, int ds>
-  void Problem<dx, ds>::sweep_T(VectorType &dst, const VectorType &src) const
+  template <int dx, int ds, int dn>
+  void Problem<dx, ds, dn>::sweep_T(VectorType &dst, const VectorType &src) const
   {
     dst = src;
     double *y = dst.begin();
@@ -4739,8 +4897,8 @@ namespace PhaseSpaceRTE
 
 
   // the discrete adjoint A^T z_h = j of the quantity of interest
-  template <int dx, int ds>
-  void Problem<dx, ds>::solve_adjoint()
+  template <int dx, int ds, int dn>
+  void Problem<dx, ds, dn>::solve_adjoint()
   {
     TimerOutput::Scope t(timer, "goal: adjoint");
     AssertThrow(!any_scattering && n_bslots == 0 && brdf_K == 0,
@@ -4773,17 +4931,17 @@ namespace PhaseSpaceRTE
     if (jn == 0)
       return;
     SolverControl control(prm.max_its, prm.tol * jn);
-    fgmres<ds>(TransposedOperator<dx, ds>{*this}, adjoint, qoi_vec, TransposedSweep<dx, ds>{*this}, control, 98);
+    fgmres<ds>(TransposedOperator<dx, ds, dn>{*this}, adjoint, qoi_vec, TransposedSweep<dx, ds, dn>{*this}, control, 98);
     adjoint_its = control.last_step();
     // discrete duality j.u_h = z_h.b (up to the two solver tolerances)
     dwr_check = std::abs(J_h - adjoint * rhs) / std::max(std::abs(J_h), 1e-300);
   }
 
 
-  template <int dx, int ds>
-  const typename Problem<dx, ds>::AngularData &Problem<dx, ds>::angular_data(const CellD &c, const ElementFE &E) const
+  template <int dx, int ds, int dn>
+  const typename Problem<dx, ds, dn>::AngularData &Problem<dx, ds, dn>::angular_data(const CellD &c, const ElementFE &E) const
   {
-    const auto key = std::make_pair(ps.angular_cell(c), E.ps);
+    const auto key = std::make_tuple(ps.angular_cell(c), ps.nu_cell(c), E.ps, E.pn);
     auto       it  = ang_cache.find(key);
     if (it == ang_cache.end())
     {
@@ -4794,8 +4952,8 @@ namespace PhaseSpaceRTE
   }
 
 
-  template <int dx, int ds>
-  void Problem<dx, ds>::spatial_rule(const CellD &c, const unsigned int m, std::vector<std::array<double, dx>> &xi,
+  template <int dx, int ds, int dn>
+  void Problem<dx, ds, dn>::spatial_rule(const CellD &c, const unsigned int m, std::vector<std::array<double, dx>> &xi,
                                      std::vector<double> &w) const
   {
     std::array<std::vector<double>, dx> br;
@@ -4918,8 +5076,8 @@ namespace PhaseSpaceRTE
   // and \int_{dc+} |s.n| z_out v. Values outside c: siblings in K from
   // `sibling` (by child id), beyond K the field `outside` of the face
   // neighbours of K, on the domain boundary the inflow data (primal) or 0.
-  template <int dx, int ds>
-  void Problem<dx, ds>::local_problem(const int32_t i, const CellD &c, const ElementFE &E, const bool adjoint,
+  template <int dx, int ds, int dn>
+  void Problem<dx, ds, dn>::local_problem(const int32_t i, const CellD &c, const ElementFE &E, const bool adjoint,
                                       const Field *outside, const SiblingFn &sibling, double *A, double *b) const
   {
     const CellD &      K  = forest->local_cell(i);
@@ -5123,8 +5281,8 @@ namespace PhaseSpaceRTE
   // of the element; either may be nullptr), ||R||_K^2 and the inflow jumps
   // \int_{dK-} |s.n| [u_h]^2; Gauss rules of Ep (cut at the faces of the box
   // source; on inflow boundaries with data 4 copies)
-  template <int dx, int ds>
-  void Problem<dx, ds>::element_residual(const int32_t i, const Field &U, const ElementFE &Ep, const double *zt,
+  template <int dx, int ds, int dn>
+  void Problem<dx, ds, dn>::element_residual(const int32_t i, const Field &U, const ElementFE &Ep, const double *zt,
                                          const double *zh, double &res2, double &jump2, double &r_zt,
                                          double &r_zh) const
   {
@@ -5258,8 +5416,8 @@ namespace PhaseSpaceRTE
   // the elements whose face neighbours changed are solved again, until no
   // value changes by more than 1e-12 relative (without cycles: as many
   // sweeps as rank crossings along the characteristics, plus one)
-  template <int dx, int ds>
-  void Problem<dx, ds>::enriched_adjoint()
+  template <int dx, int ds, int dn>
+  void Problem<dx, ds, dn>::enriched_adjoint()
   {
     TimerOutput::Scope        t(timer, "goal: enriched adjoint");
     const int32_t             N = forest->n_local();
@@ -5349,8 +5507,8 @@ namespace PhaseSpaceRTE
   // contributions eta_K (qoi=), the marking indicator `ind`; a line of
   // estimators-<tag>.csv per cycle (global values, effectivities against
   // the exact errors when known), est-<tag>-cycle<k>.csv with est_out=1
-  template <int dx, int ds>
-  void Problem<dx, ds>::goal_estimate(const unsigned int cycle, const double I_err, const double I_norm)
+  template <int dx, int ds, int dn>
+  void Problem<dx, ds, dn>::goal_estimate(const unsigned int cycle, const double I_err, const double I_norm)
   {
     AssertThrow(local_problems_ok(), ExcMessage("estimator=residual|dwr, hp_rule=enrich* need non-graded media, "
                                                 "sigma_s = 0, no reflecting walls / interfaces, coarse=none"));
@@ -5555,8 +5713,8 @@ namespace PhaseSpaceRTE
   // spatial part, residual eta^2, signed DWR eta) and the true local error
   // ||I - u_h||^2_K (searchlight / source: exact intensity at m^D Gauss
   // points, m = max(px, ps) + 3); <output>/est-<tag>-cycle<k>.csv
-  template <int dx, int ds>
-  void Problem<dx, ds>::est_output(const unsigned int cycle) const
+  template <int dx, int ds, int dn>
+  void Problem<dx, ds, dn>::est_output(const unsigned int cycle) const
   {
     constexpr int       nf    = 14;
     const bool          exact = (data.test_case == ProblemData<dx>::Case::searchlight ||
@@ -5655,8 +5813,8 @@ namespace PhaseSpaceRTE
   // indicators, modal energies); labels: the DWR contribution eta_K of the
   // quantity of interest (qoi=efar / far: of the scalar-flux error) and the
   // true local error ||I - u_h||^2_K when the exact solution is known.
-  template <int dx, int ds>
-  void Problem<dx, ds>::ai_output(const unsigned int cycle) const
+  template <int dx, int ds, int dn>
+  void Problem<dx, ds, dn>::ai_output(const unsigned int cycle) const
   {
     static const char *node_columns[] = {"gid",      "x",        "y",       "phi",      "mu",      "hphi",
                                          "hmu",      "hx",       "level",   "px",       "ps",      "beta_hx",
@@ -5846,8 +6004,8 @@ namespace PhaseSpaceRTE
   // couple). du[o] = ||u_o -
   // u_0||^2_{K x S}, dz[o] the same for the adjoint (Z != nullptr); -1 where
   // the option is not allowed (px_max, ps_max, max_level).
-  template <int dx, int ds>
-  void Problem<dx, ds>::predict(const int32_t i, const Field &U, const Field *Z, std::array<double, 3> &du,
+  template <int dx, int ds, int dn>
+  void Problem<dx, ds, dn>::predict(const int32_t i, const Field &U, const Field *Z, std::array<double, 3> &du,
                                 std::array<double, 3> &dz) const
   {
     const CellD &     K  = forest->local_cell(i);
@@ -6027,8 +6185,8 @@ namespace PhaseSpaceRTE
 
 
   // eta^2 = sum over all faces (spatial and angular) of h/2 \int [u]^2
-  template <int dx, int ds>
-  void Problem<dx, ds>::estimate()
+  template <int dx, int ds, int dn>
+  void Problem<dx, ds, dn>::estimate()
   {
     TimerOutput::Scope t(timer, "estimate");
     solution.update_ghost_values();
@@ -6040,6 +6198,7 @@ namespace PhaseSpaceRTE
     std::vector<QGauss<1>> gauss; // by number of points
     for (unsigned int k = 0; k <= hf::TensorLagrange<dx>::max_p + 1; ++k)
       gauss.emplace_back(std::max(1u, k));
+    const QGauss<1> qn(prm.pn + 1); // the rule of the frequency factor
     std::vector<hf::FaceNeighbor<D>> nbs;
     for (int32_t i = 0; i < N; ++i)
     {
@@ -6048,9 +6207,14 @@ namespace PhaseSpaceRTE
       const AngularData &AD = ang[ang_of[i]];
       const ElementFE &  E  = efe(i);
       const double       hphi = AD.hi[0] - AD.lo[0], hmu = AD.hi[1] - AD.lo[1];
+      // the width of the frequency box of the element (the measure of the
+      // frequency factor)
+      const double       dnu = ps.nu_width(c);
       double             e  = 0;
       modal[i]              = modal_split(i, ldofs(solution, i));
-      for (int f = 0; f < 2 * D; ++f)
+      // the frequency faces (dn >= 1) do not enter the jump indicator: the
+      // solution is continuous in the frequency (this stage)
+      for (int f = 0; f < 2 * dx + 2 * ds; ++f)
       {
         forest->face_neighbors(i, f, nbs);
         const int nrm = f / 2;
@@ -6064,6 +6228,11 @@ namespace PhaseSpaceRTE
           unsigned int       nq = 1;
           for (int d = 0; d < D - 1; ++d)
             nq *= m1;
+          if constexpr (dn >= 1) // the frequency axis has its own rule
+            {
+              nq /= m1;
+              nq *= qn.size();
+            }
           double jump = 0, hsize = 0;
           for (unsigned int q = 0; q < nq; ++q)
           {
@@ -6073,6 +6242,12 @@ namespace PhaseSpaceRTE
             for (int d = 0; d < D; ++d)
               if (d == nrm)
                 xi[d] = f & 1;
+              else if (d >= dx + ds) // the frequency axis (dn >= 1)
+              {
+                xi[d] = nb.lo[d] + (nb.hi[d] - nb.lo[d]) * qn.point(r % qn.size())[0];
+                w *= qn.weight(r % qn.size()) * dnu;
+                r /= qn.size();
+              }
               else
               {
                 xi[d] = nb.lo[d] + (nb.hi[d] - nb.lo[d]) * q2.point(r % m1)[0];
@@ -6106,7 +6281,14 @@ namespace PhaseSpaceRTE
             eta2_space[i] += 0.5 * hsize * jump;
         }
       }
-      eta2[i] = e;
+      // The indicator must not depend on the frequency: the copies of an
+      // element in the frequency boxes carry the same error and must be
+      // refined identically. The measure of the faces carries the width of
+      // the frequency box: it is divided out here. The frequency faces
+      // themselves do not enter the indicator (the solution is continuous in
+      // the frequency in this stage).
+      eta2[i] = e / dnu;
+      eta2_space[i] /= dnu;
     }
     solution.zero_out_ghost_values();
   }
@@ -6115,8 +6297,8 @@ namespace PhaseSpaceRTE
   // Legendre coefficients of u on element i (tensor product: the 1D
   // transforms axis by axis), their energies by the highest index in the
   // spatial and in the angular axes, scaled by the measure of K x S
-  template <int dx, int ds>
-  typename Problem<dx, ds>::ModalSplit Problem<dx, ds>::modal_split(const int32_t i, const double *u) const
+  template <int dx, int ds, int dn>
+  typename Problem<dx, ds, dn>::ModalSplit Problem<dx, ds, dn>::modal_split(const int32_t i, const double *u) const
   {
     const ElementFE &   E = efe(i);
     const unsigned int  mx = E.px + 1, ms = E.ps + 1;
@@ -6174,10 +6356,11 @@ namespace PhaseSpaceRTE
   // h refinement by eta^2 (about growth x N / (2^D - 1) elements); with
   // hp=1 each marked element is refined in h or in p (see below), and the
   // degrees are lowered where their top modes are negligible
-  template <int dx, int ds>
-  void Problem<dx, ds>::refine(const unsigned int cycle)
+  template <int dx, int ds, int dn>
+  void Problem<dx, ds, dn>::refine(const unsigned int cycle)
   {
     TimerOutput::Scope   t(timer, "refine: mark");
+    refined                     = true;
     const int32_t        N = forest->n_local();
     std::vector<int8_t>  flags(N, 0);
     std::vector<uint8_t> target(dcode); // degree codes after the p changes
@@ -6379,11 +6562,11 @@ namespace PhaseSpaceRTE
             predict(i, U, goal ? &Z : nullptr, du, dz);
             const ElementFE &E  = efe(i);
             const double     n0 = E.n;
-            const double     dn[3] = {ndofs(E.px + 1, E.ps) - n0, ndofs(E.px, E.ps + 1) - n0, ((1 << D) - 1) * n0};
+            const double     ddeg[3] = {ndofs(E.px + 1, E.ps) - n0, ndofs(E.px, E.ps + 1) - n0, ((1 << D) - 1) * n0};
             for (int o = 0; o < 3; ++o)
               if (du[o] >= 0)
               {
-                const double g = (goal ? std::sqrt(du[o] * std::max(0.0, dz[o])) : du[o]) / dn[o];
+                const double g = (goal ? std::sqrt(du[o] * std::max(0.0, dz[o])) : du[o]) / ddeg[o];
                 if (choice[i] < 0 || g > gain[i])
                 {
                   choice[i] = o;
@@ -6459,7 +6642,7 @@ namespace PhaseSpaceRTE
     const std::vector<CellD>                      old_cells = forest->local_cells();
     const std::vector<int64_t>                    old_start = layout.local_start;
     std::vector<double>                           old_data(solution.begin(), solution.begin() + layout.n_owned());
-    std::vector<const hf::TensorDG<dx, ds> *>     old_fe(N);
+    std::vector<const TensorDGT<dx, ds, dn> *>     old_fe(N);
     for (int32_t i = 0; i < N; ++i)
       old_fe[i] = &efe(i).fe;
     {
@@ -6492,7 +6675,8 @@ namespace PhaseSpaceRTE
     }
     std::vector<double> new_data(new_start[NN]);
     for (int32_t j = 0; j < NN; ++j)
-      hf::transfer_hp(forest->local_cell(j), fes[new_code[j]]->fe, rel[j], old_cells, old_fe, old_start,
+      TensorDGT<dx, ds, dn>::transfer_hp(forest->local_cell(j), fes[new_code[j]]->fe, rel[j], old_cells, old_fe,
+                                      old_start,
                       old_data.data(), &new_data[new_start[j]]);
     // repartition (weights ~ (dofs per element)^2, the cost of the element
     // solves, with variable degrees) and move the data along
@@ -6525,11 +6709,16 @@ namespace PhaseSpaceRTE
   }
 
 
-  template <int dx, int ds>
-  void Problem<dx, ds>::errors(double &phi_err, double &phi_norm, double &I_err, double &I_norm,
+  template <int dx, int ds, int dn>
+  void Problem<dx, ds, dn>::errors(double &phi_err, double &phi_norm, double &I_err, double &I_norm,
                                double &max_err)
   {
     phi_err = phi_norm = I_err = I_norm = max_err = phi_err_fine = 0;
+    if constexpr (dn >= 1)
+      {
+        nu_I_err.assign(prm.nnu, 0.0);
+        nu_I_norm.assign(prm.nnu, 0.0);
+      }
     if (optics.exact)
     {
       if (optics.discrete) // nodal error (round-off if the exact solution is discrete)
@@ -6541,22 +6730,25 @@ namespace PhaseSpaceRTE
           const ElementFE &  E  = efe(i);
           for (unsigned int ix = 0; ix < E.nX; ++ix)
             for (unsigned int is = 0; is < E.nS; ++is)
-            {
-              double xi[D];
-              E.fe.X.node(ix, xi);
-              E.fe.S.node(is, xi + dx);
-              // the exact solution may jump across element faces (interfaces):
-              // evaluate it just inside the element
-              for (int d = 0; d < D; ++d)
-                xi[d] = 0.5 + (xi[d] - 0.5) * (1.0 - 1e-11);
-              Point<dx>     x;
-              Tensor<2, dx> J;
-              map(g, xi, x, J);
-              const double phi = AD.lo[0] + xi[dx] * (AD.hi[0] - AD.lo[0]);
-              const double mu  = AD.lo[1] + xi[dx + 1] * (AD.hi[1] - AD.lo[1]);
-              max_err          = std::max(max_err, std::abs(E.fe.value(ldofs(solution, i), xi) -
-                                                   optics.exact(x, phi, mu)));
-            }
+              for (unsigned int in = 0; in < E.nN; ++in)
+              {
+                double xi[D];
+                E.fe.X.node(ix, xi);
+                E.fe.S.node(is, xi + dx);
+                if constexpr (dn >= 1)
+                  E.fe.N.node(in, xi + dx + ds);
+                // the exact solution may jump across element faces (interfaces):
+                // evaluate it just inside the element
+                for (int d = 0; d < D; ++d)
+                  xi[d] = 0.5 + (xi[d] - 0.5) * (1.0 - 1e-11);
+                Point<dx>     x;
+                Tensor<2, dx> J;
+                map(g, xi, x, J);
+                const double phi = AD.lo[0] + xi[dx] * (AD.hi[0] - AD.lo[0]);
+                const double mu  = AD.lo[1] + xi[dx + 1] * (AD.hi[1] - AD.lo[1]);
+                max_err          = std::max(max_err, std::abs(E.fe.value(ldofs(solution, i), xi) -
+                                                     optics.exact(x, phi, mu)));
+              }
         }
         max_err = Utilities::MPI::max(max_err, comm);
         return;
@@ -6570,18 +6762,24 @@ namespace PhaseSpaceRTE
         const double       hphi = AD.hi[0] - AD.lo[0], hmu = AD.hi[1] - AD.lo[1];
         const QGauss<1>    g2(std::max(E.px, E.ps) + 1);
         const unsigned int m1 = g2.size();
+        const QGauss<1>    qn(prm.pn + 1);
+        const unsigned int mn = qn.size();
         unsigned int       nqk = 1;
         for (int d = 0; d < D; ++d)
-          nqk *= m1;
+          nqk *= d < dx + ds ? m1 : mn;
         for (unsigned int k = 0; k < nqk; ++k)
         {
           double       xi[D], w = 1;
           unsigned int r = k;
           for (int d = 0; d < D; ++d)
           {
-            xi[d] = g2.point(r % m1)[0];
-            w *= g2.weight(r % m1);
-            r /= m1;
+            // the frequency axis has its own rule and the measure of the
+            // frequency box
+            const bool     fnu = d >= dx + ds;
+            const unsigned mm  = fnu ? (r % mn) : (r % m1);
+            r /= fnu ? mn : m1;
+            xi[d] = fnu ? qn.point(mm)[0] : g2.point(mm)[0];
+            w *= fnu ? qn.weight(mm) * ps.nu_width(forest->local_cell(i)) : g2.weight(mm);
           }
           Point<dx>     x;
           Tensor<2, dx> J;
@@ -6591,6 +6789,12 @@ namespace PhaseSpaceRTE
           const double ww = w * determinant(J) * hphi * hmu;
           I_err += ww * (uh - ex) * (uh - ex);
           I_norm += ww * ex * ex;
+          if constexpr (dn >= 1)
+            {
+              const int tn = ps.tree_n(forest->local_cell(i).tree);
+              nu_I_err[tn] += ww * (uh - ex) * (uh - ex);
+              nu_I_norm[tn] += ww * ex * ex;
+            }
         }
       }
       I_err  = std::sqrt(Utilities::MPI::sum(I_err, comm));
@@ -6621,7 +6825,8 @@ namespace PhaseSpaceRTE
             const double exact = data.test_case == ProblemData<dx>::Case::linear ?
                                    ProblemData<dx>::linear_solution(x, phi, mu) :
                                    1.0;
-            max_err = std::max(max_err, std::abs(ldofs(solution, i)[ix * E.nS + is] - exact));
+              for (unsigned int in = 0; in < E.nN; ++in)
+                max_err = std::max(max_err, std::abs(ldofs(solution, i)[E.dof(ix, is, in)] - exact));
           }
       }
       max_err = Utilities::MPI::max(max_err, comm);
@@ -6629,6 +6834,8 @@ namespace PhaseSpaceRTE
     }
     if (!data.has_exact_solution())
       return;
+    if constexpr (dn == 0)
+    {
     // scalar flux on the moment mesh leaves (distributed round robin); also
     // with a 4^dx times finer rule (phi_err_fine; coarse leaves where the
     // exact flux has kinks, e.g. at the edges of the box source)
@@ -6643,7 +6850,7 @@ namespace PhaseSpaceRTE
     for (size_t l = rank; l < mleaves.size(); l += P)
     {
       CellD c;
-      c.tree  = ps.index.tree(mnodes[mleaves[l]].tree, 0);
+      c.tree  = ps.tree(mnodes[mleaves[l]].tree, 0, 0);
       c.level = mnodes[mleaves[l]].level;
       for (int d = 0; d < dx; ++d)
         c.x[d] = mnodes[mleaves[l]].x[d];
@@ -6686,11 +6893,14 @@ namespace PhaseSpaceRTE
     }
     MPI_Allreduce(MPI_IN_PLACE, fine, 2, MPI_DOUBLE, MPI_SUM, comm);
     phi_err_fine = fine[1] > 0 ? std::sqrt(fine[0] / fine[1]) : 0.0;
+    } // dn == 0: with a frequency axis the moments (and the scalar flux) are
+      // across the frequency and are not available
     // intensity in phase space (searchlight / box source without scattering)
     if (data.test_case == ProblemData<dx>::Case::searchlight ||
         data.test_case == ProblemData<dx>::Case::source)
     {
       const QGauss<1> g3(3);
+      const QGauss<1> qn(prm.pn + 1);
       for (int32_t i = 0; i < forest->n_local(); ++i)
       {
         const Geo          g  = geo(forest->local_cell(i));
@@ -6698,16 +6908,19 @@ namespace PhaseSpaceRTE
         const double       hphi = AD.hi[0] - AD.lo[0], hmu = AD.hi[1] - AD.lo[1];
         unsigned int       nq   = 1;
         for (int d = 0; d < D; ++d)
-          nq *= 3;
+          nq *= d < dx + ds ? 3 : qn.size();
         for (unsigned int k = 0; k < nq; ++k)
         {
           double       xi[D], w = 1;
           unsigned int r = k;
           for (int d = 0; d < D; ++d)
           {
-            xi[d] = g3.point(r % 3)[0];
-            w *= g3.weight(r % 3);
-            r /= 3;
+            // the frequency axis: its own rule and the measure of the box
+            const bool     fnu = d >= dx + ds;
+            const unsigned mm  = fnu ? (r % qn.size()) : (r % 3);
+            r /= fnu ? qn.size() : 3;
+            xi[d] = fnu ? qn.point(mm)[0] : g3.point(mm)[0];
+            w *= fnu ? qn.weight(mm) * ps.nu_width(forest->local_cell(i)) : g3.weight(mm);
           }
           Point<dx>     x;
           Tensor<2, dx> J;
@@ -6718,6 +6931,12 @@ namespace PhaseSpaceRTE
           const double ww  = w * determinant(J) * hphi * hmu;
           I_err += ww * (uh - ex) * (uh - ex);
           I_norm += ww * ex * ex;
+          if constexpr (dn >= 1)
+            {
+              const int tn = ps.tree_n(forest->local_cell(i).tree);
+              nu_I_err[tn] += ww * (uh - ex) * (uh - ex);
+              nu_I_norm[tn] += ww * ex * ex;
+            }
         }
       }
     }
@@ -6736,8 +6955,60 @@ namespace PhaseSpaceRTE
   //   ptslice-*.vtk     the angular factors S (in the (phi, mu) plane) of the
   //                     elements whose spatial factor contains a point x0 on
   //                     the beam axis, with I(x0, s)
-  template <int dx, int ds>
-  void Problem<dx, ds>::output(const unsigned int cycle) const
+  // The diagnostics per frequency box (dn >= 1): the relative L2 error of
+  // the intensity, the number of dofs and the maximal level of every box.
+  // The coefficients do not depend on the frequency yet: every box must
+  // give the same error (the consistency of the frequency axis).
+  template <int dx, int ds, int dn>
+  void Problem<dx, ds, dn>::nu_diagnostics()
+  {
+    if constexpr (dn == 0)
+      return;
+    const unsigned int nb = prm.nnu;
+    nu_dofs.assign(nb, 0);
+    nu_level.assign(nb, 0);
+    for (int32_t i = 0; i < forest->n_local(); ++i)
+    {
+      const CellD &c  = forest->local_cell(i);
+      const int    tn = ps.tree_n(c.tree);
+      nu_dofs[tn] += efe(i).n;
+      nu_level[tn] = std::max(nu_level[tn], int(c.level));
+    }
+    MPI_Allreduce(MPI_IN_PLACE, nu_dofs.data(), nb, MPI_INT64_T, MPI_SUM, comm);
+    MPI_Allreduce(MPI_IN_PLACE, nu_level.data(), nb, MPI_INT, MPI_MAX, comm);
+    for (unsigned int k = 0; k < nb; ++k)
+    {
+      nu_I_err[k]  = std::sqrt(Utilities::MPI::sum(nu_I_err[k], comm));
+      nu_I_norm[k] = std::sqrt(Utilities::MPI::sum(nu_I_norm[k], comm));
+    }
+    pcout << "frequency boxes (dn = " << dn << ", pn = " << prm.pn << ", nnu = " << nb << "):" << std::endl;
+    pcout << "   nu box        dofs  maxlev      I_L2_rel" << std::endl;
+    double ref = -1;
+    for (unsigned int k = 0; k < nb; ++k)
+    {
+      const double rel = nu_I_norm[k] > 0 ? nu_I_err[k] / nu_I_norm[k] : 0.0;
+      pcout << std::setw(9) << k << std::setw(12) << nu_dofs[k] << std::setw(8) << nu_level[k]
+            << std::setw(14) << std::scientific << std::setprecision(6) << rel << std::defaultfloat
+            << std::endl;
+      if (ref < 0)
+        ref = rel;
+      else
+        AssertThrow(std::abs(rel - ref) <= 1e-10 * std::max(1.0, ref),
+                    ExcMessage("the frequency boxes disagree: the error is not the same in every box"));
+    }
+    if (rank == 0)
+    {
+      std::ofstream out(prm.output + "/nu-" + tag + ".csv");
+      out << "nu_box,dofs,max_level,I_err_rel" << std::endl;
+      for (unsigned int k = 0; k < nb; ++k)
+        out << k << ',' << nu_dofs[k] << ',' << nu_level[k] << ','
+            << (nu_I_norm[k] > 0 ? nu_I_err[k] / nu_I_norm[k] : 0.0) << std::endl;
+    }
+  }
+
+
+  template <int dx, int ds, int dn>
+  void Problem<dx, ds, dn>::output(const unsigned int cycle) const
   {
     TimerOutput::Scope t(timer, "output");
     std::vector<double> coef;
@@ -6821,7 +7092,7 @@ namespace PhaseSpaceRTE
         for (const int32_t leaf : mleaves)
         {
           CellD c;
-          c.tree  = ps.index.tree(mnodes[leaf].tree, 0);
+          c.tree  = ps.tree(mnodes[leaf].tree, 0, 0);
           c.level = mnodes[leaf].level;
           for (int d = 0; d < dx; ++d)
             c.x[d] = mnodes[leaf].x[d];
@@ -6917,8 +7188,8 @@ namespace PhaseSpaceRTE
   //                   its first tangential axis; in 3D at the other one = 1/2)
   //   temperature-*.csv  G and T = (G / (4 sigma n^2))^(1/4) along y (= z) = 1/2
   // (axis-parallel coarse cells assumed)
-  template <int dx, int ds>
-  void Problem<dx, ds>::probes(const unsigned int cycle) const
+  template <int dx, int ds, int dn>
+  void Problem<dx, ds, dn>::probes(const unsigned int cycle) const
   {
     const std::string suffix = tag + "-cycle" + std::to_string(cycle) + ".csv";
     const unsigned    np     = 201;
@@ -7121,7 +7392,7 @@ namespace PhaseSpaceRTE
         for (const int32_t leaf : mleaves)
         {
           CellD c;
-          c.tree  = ps.index.tree(mnodes[leaf].tree, 0);
+          c.tree  = ps.tree(mnodes[leaf].tree, 0, 0);
           c.level = mnodes[leaf].level;
           for (int d = 0; d < dx; ++d)
             c.x[d] = mnodes[leaf].x[d];
@@ -7157,8 +7428,8 @@ namespace PhaseSpaceRTE
   // on a 256^2 grid (rte_space_angle_common.h), written by rank 0 to
   // <output>/ray_effect_<tag>.csv and <output>/flux_grid-<tag>-cycle<k>.csv.
   // phi_h(x): descent in the moment mesh (axis-parallel coarse cells assumed)
-  template <int dx, int ds>
-  void Problem<dx, ds>::ray_effect_output(const unsigned int cycle) const
+  template <int dx, int ds, int dn>
+  void Problem<dx, ds, dn>::ray_effect_output(const unsigned int cycle) const
   {
     std::vector<double> coef;
     compute_moment_coefficients(solution, coef);
@@ -7166,7 +7437,7 @@ namespace PhaseSpaceRTE
       return;
     const auto box = [&](const hf::Cell<dx> &node, Point<dx> &lo, Point<dx> &hi) {
       CellD c;
-      c.tree  = ps.index.tree(node.tree, 0);
+      c.tree  = ps.tree(node.tree, 0, 0);
       c.level = node.level;
       for (int d = 0; d < dx; ++d)
         c.x[d] = node.x[d];
@@ -7232,8 +7503,8 @@ namespace PhaseSpaceRTE
   // and the angular faces of the phase-space elements, the number of angular
   // cells at x and the finest spatial size at x;
   // <output>/indicator_grid-<tag>-cycle<k>.csv (rank 0)
-  template <int dx, int ds>
-  void Problem<dx, ds>::indicator_grid(const unsigned int cycle) const
+  template <int dx, int ds, int dn>
+  void Problem<dx, ds, dn>::indicator_grid(const unsigned int cycle) const
   {
     // with goal_estimate(): also the residual eta^2 and |DWR eta| densities
     const bool             extra = eta_res2.size() == size_t(forest->n_local());
@@ -7282,8 +7553,8 @@ namespace PhaseSpaceRTE
   // the error inside the element's space (not local approximation error:
   // transported / pollution error). All in physical L2^2 of K x S.
   // <output>/split-<tag>-cycle<k>.csv, one row per element (gathered to rank 0).
-  template <int dx, int ds>
-  void Problem<dx, ds>::split_output(const unsigned int cycle) const
+  template <int dx, int ds, int dn>
+  void Problem<dx, ds, dn>::split_output(const unsigned int cycle) const
   {
     if (!(data.test_case == ProblemData<dx>::Case::searchlight || data.test_case == ProblemData<dx>::Case::source) ||
         data.sigma_s != 0 || !optics.walls.empty() || optics.graded)
@@ -7433,8 +7704,8 @@ namespace PhaseSpaceRTE
   // per cycle: elements and dofs by degree class, and in the near field
   // (spatial centre within r < 0.1 of the centre of the box source /
   // of the unit square); <output>/hp_stats_<tag>.csv
-  template <int dx, int ds>
-  void Problem<dx, ds>::hp_stats(const unsigned int cycle) const
+  template <int dx, int ds, int dn>
+  void Problem<dx, ds, dn>::hp_stats(const unsigned int cycle) const
   {
     std::map<unsigned int, std::array<double, 4>> by; // code -> elements, dofs, near elements, near dofs
     for (int32_t i = 0; i < forest->n_local(); ++i)
@@ -7489,8 +7760,8 @@ namespace PhaseSpaceRTE
   }
 
 
-  template <int dx, int ds>
-  void Problem<dx, ds>::run()
+  template <int dx, int ds, int dn>
+  void Problem<dx, ds, dn>::run()
   {
     tag = std::string(dx == 2 ? "4d" : "5d") + "-" + prm.mode;
     if (prm.mode == "solve")
@@ -7524,6 +7795,8 @@ namespace PhaseSpaceRTE
         m = m.substr(0, m.size() - 4);
       tag += "-" + m;
     }
+    if (prm.dn > 0)
+      tag += "-nu" + std::to_string(prm.nnu) + "-pn" + std::to_string(prm.pn);
     if (prm.uniform)
       tag += "-uniform";
     if (prm.px != 1 || prm.ps != 1)
@@ -7564,8 +7837,9 @@ namespace PhaseSpaceRTE
       mkdir(prm.output.c_str(), 0755);
 
     pcout << dx << "D space x 2D angle on hyperforest<" << D << ">: " << ps.connectivity->n_trees()
-          << " trees (" << coarse_space.n_cells(0) << " spatial x " << ps.index.nB
-          << " angular), " << Utilities::MPI::n_mpi_processes(comm) << " MPI ranks, case "
+          << " trees (" << coarse_space.n_cells(0) << " spatial x " << ps.n_trees_ang()
+          << " angular" << (dn > 0 ? " x " + std::to_string(prm.nnu) + " frequency" : "")
+          << "), " << Utilities::MPI::n_mpi_processes(comm) << " MPI ranks, case "
           << prm.mode << "/" << prm.test_case << ", sigma_s = " << data.sigma_s << ", "
           << n_mom << " moments" << std::endl;
     pcout << "cycle   elements        dofs  maxlev  balance  GMRES  lagged  moment-nodes"
@@ -7597,6 +7871,11 @@ namespace PhaseSpaceRTE
       const unsigned int its = solve();
       double             pe, pn, ie, in, me;
       errors(pe, pn, ie, in, me);
+      phi_rel      = pn > 0 ? pe / pn : 0.0;
+      I_rel        = in > 0 ? ie / in : 0.0;
+      max_nodal_err = me;
+      if constexpr (dn >= 1)
+        nu_diagnostics();
       const int   ml   = forest->global_max_level();
       const auto  dofs = layout.n_global;
       pcout << std::setw(5) << cycle << std::setw(11) << forest->n_global() << std::setw(12) << dofs
@@ -7615,7 +7894,7 @@ namespace PhaseSpaceRTE
         table << cycle << ',' << forest->n_global() << ',' << dofs << ',' << ml << ',' << its << ','
               << (pn > 0 ? pe / pn : 0.0) << ',' << (in > 0 ? ie / in : 0.0) << ',' << me << ','
               << clock.wall_time() << ',' << phi_err_fine << std::endl;
-      if (prm.vtk)
+      if (prm.vtk && dn == 0)
       {
         output(cycle);
         probes(cycle);
@@ -7645,7 +7924,7 @@ namespace PhaseSpaceRTE
   }
 
 
-  template <int dx, int ds>
+  template <int dx, int ds, int dn>
   int run_problem(std::map<std::string, std::string> &arg)
   {
     Parameters prm;
@@ -7669,6 +7948,17 @@ namespace PhaseSpaceRTE
     prm.coarse_tol = std::stod(arg["coarse_tol"]);
     prm.px         = std::stoi(arg["px"]);
     prm.ps         = std::stoi(arg["ps"]);
+    prm.dn         = std::stoi(arg["dn"]);
+    prm.pn         = std::stoi(arg["pn"]);
+    prm.nnu        = std::stoi(arg["nnu"]);
+    if (!arg["nu"].empty())
+    {
+      const std::string nu = arg["nu"];
+      const auto        c  = nu.find(':');
+      AssertThrow(c != std::string::npos, ExcMessage("nu=<lo>:<hi> (the frequency range)"));
+      prm.nu_lo        = std::stod(nu.substr(0, c));
+      prm.nu_hi        = std::stod(nu.substr(c + 1));
+    }
     prm.hp         = arg["hp"] == "1";
     prm.degrees    = arg["degrees"];
     prm.px_max     = arg["px_max"].empty() ? std::max(2u, prm.px) : std::stoi(arg["px_max"]);
@@ -8304,8 +8594,62 @@ namespace PhaseSpaceRTE
     }
     else
       AssertThrow(false, ExcMessage("unknown case " + cs));
-    Problem<dx, ds> problem(data, optics, prm);
+    // the frequency axis (dn = 1): the structure of the three-factor phase
+    // space; the coefficients do not depend on the frequency yet, so the
+    // features that couple the frequency are disabled
+    AssertThrow(prm.dn == 0 || prm.dn == 1, ExcMessage("dn=0|1"));
+    if (prm.dn >= 1)
+    {
+      AssertThrow(data.sigma_s == 0.0, ExcMessage("dn=1: sigma=0 (no scattering yet)"));
+      AssertThrow(!optics.graded, ExcMessage("dn=1: no graded index"));
+      AssertThrow(!optics.n, ExcMessage("dn=1: no index (no Fresnel interface)"));
+      for (const auto &w : optics.walls)
+        AssertThrow(w.second.rho_d == 0.0 && w.second.a_b == 0.0,
+                    ExcMessage("dn=1: no diffuse and no BRDF walls"));
+      AssertThrow(prm.estimator == "jump", ExcMessage("dn=1: estimator=jump"));
+      AssertThrow(!prm.hp, ExcMessage("dn=1: hp=0"));
+      AssertThrow(prm.degrees == "uniform", ExcMessage("dn=1: degrees=uniform"));
+      AssertThrow(prm.coarse == "none", ExcMessage("dn=1: coarse=none"));
+      AssertThrow(prm.nnu >= 1 && prm.pn <= 8, ExcMessage("dn=1: nnu >= 1 and pn <= 8"));
+      AssertThrow(prm.nu_lo > 0.0 && prm.nu_hi > prm.nu_lo, ExcMessage("dn=1: 0 < nu_lo < nu_hi"));
+      AssertThrow((dx + ds + dn) * prm.level <= 62 && (dx + ds + dn) * prm.max_level <= 62,
+                  ExcMessage("dn=1: D * level <= 62"));
+    }
+    Problem<dx, ds, dn> problem(data, optics, prm);
     problem.run();
+    if constexpr (dn >= 1)
+    {
+      // the two-factor reference: every frequency box must reproduce it (the
+      // coefficients do not depend on the frequency yet)
+      Parameters ref_prm    = prm;
+      ref_prm.dn           = 0;
+      Problem<dx, ds, 0>   ref(data, optics, ref_prm);
+      ref.run();
+      // after a refinement the meshes differ (the hyperforest refines the
+      // frequency axis together with the space and the angle): the comparison
+      // with the two-factor phase space is then only made between the
+      // frequency boxes
+      if (!problem.refined)
+        for (unsigned int k = 0; k < prm.nnu; ++k)
+        {
+          const double r = problem.nu_rel(k);
+          AssertThrow(std::abs(r - ref.I_rel) <= 1e-8 * std::max(1.0, ref.I_rel),
+                      ExcMessage("the frequency box " + std::to_string(k) +
+                                 " does not reproduce the two-factor phase space: " + std::to_string(r) +
+                                 " against " + std::to_string(ref.I_rel)));
+          AssertThrow(std::abs(problem.max_nodal_err - ref.max_nodal_err) <=
+                        1e-8 * std::max(1.0, ref.max_nodal_err),
+                      ExcMessage("the frequency boxes do not reproduce the two-factor nodal error"));
+        }
+      if (Utilities::MPI::this_mpi_process(MPI_COMM_WORLD) == 0)
+        std::cout << (problem.refined
+                        ? "the frequency boxes agree with each other (the two-factor comparison needs a "
+                          "uniform mesh)"
+                        : "the frequency boxes reproduce the two-factor phase space (I_L2_rel " +
+                              std::to_string(ref.I_rel) + ", max nodal error " +
+                              std::to_string(ref.max_nodal_err) + ")")
+                  << std::endl;
+    }
     return 0;
   }
 } // namespace PhaseSpaceRTE
@@ -8328,7 +8672,8 @@ int main(int argc, char **argv)
       {"hp_smooth", "0.5"}, {"hp_coarsen", "0.05"}, {"split_out", "0"},
       {"estimator", "jump"}, {"qoi", ""},           {"dwr_adjoint", "local"}, {"hp_rule", "modal"},
       {"est_out", "0"},   {"ai_out", "0"},     {"vtk", "1"},       {"ai_cmd", ""},
-      {"max_dofs", "0"},  {"ec", ""}};
+      {"max_dofs", "0"},  {"ec", ""},           {"dn", "0"},          {"pn", "0"},
+      {"nnu", "1"},        {"nu", ""}};
     for (int i = 1; i < argc; ++i)
     {
       const std::string a   = argv[i];
@@ -8348,12 +8693,21 @@ int main(int argc, char **argv)
                                      " [estimator=jump|residual|dwr] [qoi=disk:<x0>:<y0>:<r>|ring:<r0>:<w>|far|efar:<r0>:<w>]"
                                      " [dwr_adjoint=local|global] [hp_rule=modal|enrich|enrich-goal] [est_out=0|1] [ai_out=0|1] [vtk=1|0] [ai_cmd=<command>]"
                                      " [max_dofs=0] (no refinement that would exceed this many dofs)"
-                                     " [ec=<file>] (case=ec-slab: emission / absorption table)"));
+                                     " [ec=<file>] (case=ec-slab: emission / absorption table)"
+                                     " [dn=0|1] [pn=0] [nnu=1] [nu=<lo>:<hi>] (the frequency axis: the boxes"
+                                     " are log-uniform in nu)"));
       arg[a.substr(0, pos)] = a.substr(pos + 1);
     }
+    const int dn = std::stoi(arg["dn"]);
     if (arg["dim"] == "3")
-      return PhaseSpaceRTE::run_problem<3, 2>(arg);
-    return PhaseSpaceRTE::run_problem<2, 2>(arg);
+      {
+        if (dn >= 1)
+          return PhaseSpaceRTE::run_problem<3, 2, 1>(arg);
+        return PhaseSpaceRTE::run_problem<3, 2, 0>(arg);
+      }
+    if (dn >= 1)
+      return PhaseSpaceRTE::run_problem<2, 2, 1>(arg);
+    return PhaseSpaceRTE::run_problem<2, 2, 0>(arg);
   }
   catch (std::exception &exc)
   {
