@@ -1,6 +1,6 @@
 // Tests of the core forest against brute force on brick connectivities:
 // random refinement, coarsening, 2:1 balance, partition (+ data transfer),
-// ghost layer and face neighbours (incl. periodic faces), D = 2 ... 5.
+// ghost layer and face neighbours (incl. periodic faces), D = 2 ... 6.
 // Run with any number of MPI ranks.
 #include <hyperforest/forest.h>
 
@@ -386,6 +386,12 @@ int main(int argc, char **argv)
   run<3>({2, 1, 2}, {false, true, false}, 5, 20);
   run<4>({1, 1, 4, 1}, {false, false, true, false}, 4, 15);
   run<5>({1, 1, 1, 4, 2}, {false, false, false, true, false}, 3, 10);
+  // D = 6: the initial level of a forest is limited by D * level <= 62
+  // (Forest's constructor), so the deepest level reachable here is 10; the
+  // number of children of a leaf is 2^6 = 64 and the number of faces 12,
+  // which makes the brute force neighbour check the dominant cost, hence
+  // the small percentage of refined leaves.
+  run<6>({1, 1, 1, 1, 2, 2}, {false, false, false, false, false, true}, 3, 5);
 
   int failed = n_failed;
   MPI_Allreduce(MPI_IN_PLACE, &failed, 1, MPI_INT, MPI_SUM, MPI_COMM_WORLD);
