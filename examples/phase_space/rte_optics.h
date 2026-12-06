@@ -130,6 +130,24 @@ namespace PhaseSpaceRTE
     // angular rule of each cell is split there (exact for piecewise
     // polynomial data)
     std::vector<double> mu_breaks;
+    // ---- the frequency axis (route C, dn >= 1) ----
+    // The kinks of the coefficients in the frequency nu (physical values):
+    // the frequency interval of every leaf is split at these values, and
+    // every piece is integrated with its own rule (and its own coefficient
+    // value). Without breaks the coefficients are constant on the whole
+    // frequency interval of the leaf.
+    std::vector<double> nu_breaks;
+    // The coefficients that depend on the frequency: they take precedence
+    // over the ones above (which are then the fallback when they are not
+    // set). The argument nu is the physical frequency.
+    // beta(x, phi, mu, nu, mat) replaces the constant ProblemData::beta
+    std::function<double(const Point<dim> &, double, double, double, unsigned int)> extinction_nu;
+    // q(x, phi, mu, nu, mat) replaces the source of ProblemData
+    std::function<double(const Point<dim> &, double, double, double, unsigned int)> source_nu;
+    // g(x, phi, mu, nu, boundary id) replaces the inflow data
+    std::function<double(const Point<dim> &, double, double, double, int)> inflow_nu;
+    // the exact intensity at the frequency nu
+    std::function<double(const Point<dim> &, double, double, double)> exact_nu;
     std::function<double(const Point<dim> &, double, double, int)> inflow; // g(x, phi, mu, boundary id)
     std::function<double(const Point<dim> &, double, double)>      exact;  // exact intensity
     double inflow_dphi = 0.0; // > 0: sub-cells of this width in phi for the inflow data

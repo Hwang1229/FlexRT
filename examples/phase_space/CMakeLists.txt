@@ -220,3 +220,53 @@ add_test(NAME phase_space_nu_mirror_box_pn0_np3 COMMAND mpirun -np 3 $<TARGET_FI
          case=mirror-box dn=1 nnu=2 pn=0 nu=0.5:4 walls=2:s1 cycles=1 level=2 tol=1e-12
          output=${CMAKE_BINARY_DIR}/test-output)
 set_tests_properties(phase_space_nu_mirror_box_pn0_np3 PROPERTIES FAIL_REGULAR_EXPRESSION "Exception")
+
+# the frequency axis with coefficients that depend on the frequency (route C):
+# the extinction of the frequency axis (nu_beta: one value per piece of the
+# axis, the pieces are the frequency boxes or the intervals between the
+# kinks nu_breaks) and the kinks themselves. The solver compares the net loss
+# of every frequency box with the two-factor phase space (the same
+# coefficients, the pieces of the axis integrated one by one) and fails if
+# they differ by more than 1e-10.
+# one constant extinction per frequency box: the net loss of every box must
+# reproduce the two-factor phase space with that extinction
+add_test(NAME phase_space_nu_slab_np2 COMMAND mpirun -np 2 $<TARGET_FILE:rte_phase_space>
+         case=nu-slab dn=1 nnu=2 nu=0.5:4 nu_beta=0.5:2.0 cycles=1 level=1 mesh=layers:8
+         tol=1e-14 vtk=0 output=${CMAKE_BINARY_DIR}/test-output)
+set_tests_properties(phase_space_nu_slab_np2 PROPERTIES FAIL_REGULAR_EXPRESSION "Exception")
+# a kink inside the frequency box (the pieces of the axis are integrated one
+# by one)
+add_test(NAME phase_space_nu_slab_break_np2 COMMAND mpirun -np 2 $<TARGET_FILE:rte_phase_space>
+         case=nu-slab dn=1 nnu=1 nu=0.5:4 nu_breaks=1.4142135623730951 nu_beta=0.5:2.0 cycles=1
+         level=1 mesh=layers:8 tol=1e-14 vtk=0 output=${CMAKE_BINARY_DIR}/test-output)
+set_tests_properties(phase_space_nu_slab_break_np2 PROPERTIES FAIL_REGULAR_EXPRESSION "Exception")
+# the multi-frequency mode of case=ec-slab (one table per frequency box:
+# ec_dir, ec_meta): the net loss of the first and of the last frequency box
+# must reproduce the two-factor phase space with the table of the box
+add_test(NAME phase_space_nu_ec_slab_np4 COMMAND mpirun -np 4 $<TARGET_FILE:rte_phase_space>
+         case=ec-slab dn=1 pn=0 mesh=layers:4 level=1 px=1 ps=1 uniform=1 cycles=1 max_level=1 vtk=0
+         tol=1e-14 coarse=none walls=0:s0.8,1:s0.8,2:s1,3:s1
+         ec_dir=${PROJECT_SOURCE_DIR}/hyperforest/runs/ec_slab/tables
+         ec_meta=${PROJECT_SOURCE_DIR}/hyperforest/runs/ec_slab/meta.json
+         output=${CMAKE_BINARY_DIR}/test-output)
+set_tests_properties(phase_space_nu_ec_slab_np4 PROPERTIES FAIL_REGULAR_EXPRESSION "Exception")
+# the solve per frequency box (dn = 1): the frequency boxes are independent
+# blocks of the operator (the frequency axis has no transport coupling), so
+# every box is solved on its own, with its own Krylov basis and its own
+# convergence test, and the mirror coarse space is built and released with
+# the box (the coarse basis is constant in the frequency inside a tree, so
+# the coarse operator of a box is block diagonal in the frequency).
+# the mirror coarse space with the frequency axis: the boxes must reproduce
+# each other and the two-factor phase space
+add_test(NAME phase_space_nu_mirror_coarse_np3 COMMAND mpirun -np 3 $<TARGET_FILE:rte_phase_space>
+         case=mirror-box dn=1 nnu=2 pn=0 walls=0:s1,1:s1 coarse=mirror cycles=1 level=2 tol=1e-12
+         output=${CMAKE_BINARY_DIR}/test-output)
+set_tests_properties(phase_space_nu_mirror_coarse_np3 PROPERTIES FAIL_REGULAR_EXPRESSION "Exception")
+# the solve per box with more boxes than ranks (the boxes are distributed
+# over the ranks, the ranks that own no cell of a box do no work): the net
+# loss of every box must reproduce the two-factor phase space with the same
+# coefficients
+add_test(NAME phase_space_nu_box_solve_np4 COMMAND mpirun -np 4 $<TARGET_FILE:rte_phase_space>
+         case=nu-slab dn=1 nnu=4 pn=0 nu=0.5:4 nu_beta=0.5:1:1.5:2 cycles=1 level=1 mesh=layers:8
+         tol=1e-14 vtk=0 output=${CMAKE_BINARY_DIR}/test-output)
+set_tests_properties(phase_space_nu_box_solve_np4 PROPERTIES FAIL_REGULAR_EXPRESSION "Exception")

@@ -136,6 +136,20 @@ namespace PhaseSpaceRTE
     unsigned int nnu       = 1;      // number of frequency boxes per spatial tree
     double       nu_lo     = 1.0;    // frequency range [nu_lo, nu_hi], log-uniform boxes
     double       nu_hi     = 2.0;
+    // the extinction that depends on the frequency: one value per piece of
+    // the frequency axis (the pieces are the frequency boxes, or the
+    // intervals between the breaks of nu_breaks)
+    std::string  nu_beta   = "";
+    // the kinks of the coefficients in the frequency (physical values)
+    std::string  nu_breaks = "";
+    // case=ec-slab: the per-frequency tables (ec_dir) and their meta file
+    // (ec_meta: the frequencies XW and the scales of the tables)
+    std::string  ec_dir    = "";
+    std::string  ec_meta   = "";
+    // the relative tolerance of the verification of the frequency boxes
+    // (the net loss of the slab is a cancelling quantity: the tolerance
+    // of the solver is amplified by the ratio of the terms)
+    double       nu_tol    = 1e-10;
     double       coarse_tol = 1e-12; // coarse solves with scattering / diffuse walls: relative residual
     // per-element degrees: hp adaptivity (see refine()), or random degrees in
     // [px, px_max] x [ps_min, ps_max] (exactness tests); otherwise px, ps everywhere
@@ -293,6 +307,21 @@ namespace PhaseSpaceRTE
     {
       return nu_I_norm[k] > 0 ? nu_I_err[k] / nu_I_norm[k] : 0.0;
     }
+    // the net loss of the slab of every frequency box (case=ec-slab, the
+    // integral over the frequency) and its measure (the physical width of
+    // the box); the total net loss of the run
+    const std::vector<double> &nu_net_losses() const
+    {
+      return nu_net_loss;
+    }
+    const std::vector<double> &nu_measures() const
+    {
+      return nu_measure;
+    }
+    double net_loss() const
+    {
+      return ec_net_loss;
+    }
 
     // operators for GMRES
     void vmult(VectorType &dst, const VectorType &src) const;        // (A - S) src
@@ -304,6 +333,10 @@ namespace PhaseSpaceRTE
     // the same on the coarse space of coarse=mirror (rank 0)
     void mirror_vmult(Vector<double> &dst, const Vector<double> &src) const; // P^T (A - S) P src
     void mirror_sweep(Vector<double> &dst, const Vector<double> &src) const; // ~ (P^T A P)^{-1} src
+    // the operator and the preconditioner of the solve per frequency box
+    // (dn >= 1), public for the operator wrappers
+    void box_vmult(VectorType &dst, const VectorType &src) const;      // A src on the box
+    void box_precondition(VectorType &dst, const VectorType &src) const; // coarse correction + sweep
 
   private:
     struct Geo
@@ -362,6 +395,37 @@ namespace PhaseSpaceRTE
     double source_value(const Point<dx> &x, const double phi, const double mu, const unsigned int m) const
     {
       return optics.source ? optics.source(x, phi, mu, m) : data.volume_source(x, phi, mu);
+    }
+    // the coefficients that depend on the frequency: the nu-aware callback,
+    // the fallback to the one without the frequency
+    bool nu_aware() const
+    {
+      return optics.extinction_nu || optics.source_nu || optics.inflow_nu || optics.exact_nu;
+    }
+    double extinction_value(const Point<dx> &x, const double phi, const double mu, const double nu,
+                            const unsigned int m) const
+    {
+      if (optics.extinction_nu)
+        return optics.extinction_nu(x, phi, mu, nu, m);
+      if (optics.extinction)
+        return optics.extinction(x, phi, mu, m);
+      return data.beta;
+    }
+    double source_nu_value(const Point<dx> &x, const double phi, const double mu, const double nu,
+                           const unsigned int m) const
+    {
+      if (optics.source_nu)
+        return optics.source_nu(x, phi, mu, nu, m);
+      return source_value(x, phi, mu, m);
+    }
+    double inflow_nu_value(const Point<dx> &x, const double phi, const double mu, const double nu,
+                           const int bid) const
+    {
+      if (optics.mms)
+        return optics.exact_nu ? optics.exact_nu(x, phi, mu, nu) : optics.exact(x, phi, mu);
+      if (optics.inflow_nu)
+        return optics.inflow_nu(x, phi, mu, nu, bid);
+      return inflow_value(x, phi, mu, bid);
     }
 
     void make_coarse_mesh(Triangulation<dx> &tria) const;
@@ -522,6 +586,30 @@ namespace PhaseSpaceRTE
     // the frequency factor: the mass matrix of the basis on the reference box
     // and its row sums (the physical width of the box multiplies them)
     std::vector<double> nu_mass, nu_row;
+    // The pieces of the frequency interval of a leaf (the kinks of the
+    // coefficients in the frequency, optics.nu_breaks): every piece is
+    // integrated with its own rule and its own coefficient value. The
+    // measure of a piece is its physical width in nu; the rule is the Gauss
+    // rule (pn + 1 points) in the reference coordinate of the leaf.
+    struct NuSegment
+    {
+      double              lo = 0.0, hi = 1.0; // the reference coordinate of the leaf
+      double              width = 1.0;        // the physical width (nu)
+      std::vector<double> pt;                 // the rule in the reference coordinate
+      std::vector<double> wt;                 // its weights (the reference length included)
+      std::vector<double> nu;                 // the frequency of every point
+      double              nu_mid = 1.0;        // the frequency in the middle of the piece
+    };
+    // the pieces of the frequency interval of the leaf c (one without breaks)
+    void nu_segments(const CellD &c, std::vector<NuSegment> &out) const;
+    // the mass matrix of the frequency basis on a piece (and its row sums):
+    // the reference integrals over the piece
+    void nu_segment_matrices(const NuSegment &sg, std::vector<double> &mass, std::vector<double> &row) const;
+    // the diagnostics per frequency box (dn >= 1): the net loss of the slab
+    // (case=ec-slab) and its measure (the physical width of the box)
+    mutable std::vector<double> nu_net_loss, nu_wall_out, nu_f0, nu_f1, nu_measure;
+    // the total net loss of the last run (case=ec-slab) and the wall outflow
+    mutable double ec_net_loss = 0.0, ec_wall_out = 0.0;
     // the diagnostics per frequency box (dn >= 1): the relative L2 error of
     // the intensity, the maximal nodal error, the number of dofs and the
     // maximal level of every box
@@ -646,13 +734,49 @@ namespace PhaseSpaceRTE
       mutable unsigned int n_solves = 0, n_inner = 0;
     };
     std::unique_ptr<MirrorCoarse> mirror;
-    void    setup_mirror();
+    // setup_mirror(box): the coarse space of the whole phase space (box < 0,
+    // dn = 0) or of one frequency box (box >= 0, dn >= 1). The coarse basis
+    // of a frequency box is constant in the frequency inside a tree, so the
+    // coarse operator of a box is block diagonal in the frequency and the
+    // boxes of different frequency boxes do not couple.
+    void    setup_mirror(const int box = -1);
     int32_t mirror_box(const CellD &c) const;
     void    mirror_prolongation(const CellD &c, const int32_t box, double *P) const;
     void    mirror_restrict(const VectorType &r, Vector<double> &rc) const;
     void    mirror_prolongate(const Vector<double> &ec, VectorType &z) const;
     void    mirror_fine(const Vector<double> &x, Vector<double> &y) const;
     void    mirror_solve(Vector<double> &ec, const Vector<double> &rc) const;
+
+    // The solve per frequency box (dn >= 1). The frequency axis has no
+    // transport coupling, so the frequency boxes are independent blocks of
+    // the operator: every box is solved on its own, with its own Krylov
+    // basis (the memory of the basis is the size of the box, not of the
+    // whole phase space), its own convergence test, its own transport
+    // sweep and its own coarse space (built and released with the box, so
+    // that the coarse operators of all the boxes are never in memory at
+    // the same time).
+    struct BoxSolve
+    {
+      int                  id = -1; // the frequency box
+      int32_t              i0 = 0, i1 = 0; // its local cells (a range)
+      std::vector<int32_t> order;          // its flow order (the local indices)
+      int32_t              n_ghost = 0;   // its ghosts (the ones it reads)
+      unsigned int         its = 0;        // the iterations of the box
+      double               t_solve = 0;    // its solve time [s]
+    };
+    BoxSolve box;
+    // the communicator of the coarse space: the whole phase space (dn = 0)
+    // or the ranks that own a cell of the frequency box (dn >= 1). The
+    // coarse operator of a box lives on the root of that communicator.
+    MPI_Comm op_comm   = MPI_COMM_WORLD;
+    MPI_Comm box_comm  = MPI_COMM_NULL; // the ranks that own a cell of the box
+    int      op_rank   = 0; // the rank in op_comm
+    int      op_root   = 0; // the rank in op_comm that holds the coarse operator
+    void    build_box(const int k);
+    void    box_sweep(VectorType &dst, const VectorType &src) const;
+    void    box_restrict(const VectorType &r, Vector<double> &rc) const;
+    void    box_prolongate(const Vector<double> &ec, VectorType &z) const;
+    unsigned int solve_by_box();
 
     std::vector<double> eta2;
     std::vector<double> eta2_space; // spatial-face part of eta2 (diagnostics)
@@ -826,6 +950,12 @@ namespace PhaseSpaceRTE
   {
     forest = std::make_unique<hf::Forest<D>>(comm, ps.connectivity, prm.level);
     MPI_Comm_dup(comm, &sweep_comm);
+    // the coarse space of the whole phase space lives on the rank 0 of the
+    // whole phase space (dn = 0); the coarse space of a frequency box
+    // lives on the root of the ranks of the box (dn >= 1)
+    op_comm = comm;
+    op_rank = rank;
+    op_root = 0;
     for (auto cell = coarse_space.begin(0); cell != coarse_space.end(0); ++cell)
     {
       tree_material.resize(std::max<size_t>(tree_material.size(), cell->index() + 1));
@@ -1070,6 +1200,86 @@ namespace PhaseSpaceRTE
       {
         build_moment_mesh();
         build_brdf();
+      }
+  }
+
+
+  // The pieces of the frequency interval of the leaf c: the kinks of the
+  // coefficients (optics.nu_breaks) inside the interval split it. The
+  // measure of a piece is its physical width in nu; the rule is the Gauss
+  // rule (pn + 1 points) in the reference coordinate of the leaf. Without
+  // kinks the whole interval is one piece.
+  template <int dx, int ds, int dn>
+  void Problem<dx, ds, dn>::nu_segments(const CellD &c, std::vector<NuSegment> &out) const
+  {
+    out.clear();
+    if constexpr (dn == 0)
+      return; // no frequency axis: the coefficients do not depend on the frequency
+    std::array<double, dn> lo, hi;
+    ps.nu_box(c, lo, hi);
+    const double lna = std::log(lo[0]), lnb = std::log(hi[0]);
+    // the kinks inside the interval, in the reference coordinate of the leaf
+    // (a kink at a boundary of the interval belongs to neither piece)
+    std::vector<double> cuts{0.0};
+    for (const double b : optics.nu_breaks)
+      if (b > lo[0] * (1.0 + 1e-12) && b < hi[0] * (1.0 - 1e-12))
+        cuts.push_back((std::log(b) - lna) / (lnb - lna));
+    std::sort(cuts.begin(), cuts.end());
+    cuts.push_back(1.0);
+    const dealii::QGauss<1> qn(prm.pn + 1);
+    for (size_t k = 0; k + 1 < cuts.size(); ++k)
+      {
+        NuSegment sg;
+        sg.lo     = cuts[k];
+        sg.hi     = cuts[k + 1];
+        const double a = lna + sg.lo * (lnb - lna), b = lna + sg.hi * (lnb - lna);
+        // the physical bounds of the piece (the ends of the interval of the
+        // leaf are exact: the width of the leaf is then the width of the
+        // phase space, ps.nu_width)
+        const double pa = (sg.lo == 0.0) ? lo[0] : std::exp(a);
+        const double pb = (sg.hi == 1.0) ? hi[0] : std::exp(b);
+        sg.width          = pb - pa;
+        sg.nu_mid         = std::exp(0.5 * (a + b));
+        for (unsigned int m = 0; m < qn.size(); ++m)
+          {
+            const double t = sg.lo + (sg.hi - sg.lo) * qn.point(m)[0];
+            sg.pt.push_back(t);
+            sg.wt.push_back(qn.weight(m) * (sg.hi - sg.lo));
+            sg.nu.push_back(std::exp(lna + t * (lnb - lna)));
+          }
+        out.push_back(sg);
+      }
+  }
+
+
+  // the mass matrix of the frequency basis on a piece of the frequency
+  // interval and its row sums (the reference integrals over the piece)
+  template <int dx, int ds, int dn>
+  void Problem<dx, ds, dn>::nu_segment_matrices(const NuSegment &sg, std::vector<double> &mass,
+                                                std::vector<double> &row) const
+  {
+    const unsigned int nN = base_fe().nN;
+    mass.assign(nN * nN, 0.0);
+    row.assign(nN, 0.0);
+    if constexpr (dn >= 1)
+      {
+        std::vector<double> v(nN);
+        for (size_t m = 0; m < sg.pt.size(); ++m)
+          {
+            double xi[1] = {sg.pt[m]};
+            base_fe().fe.N.values(xi, v.data());
+            for (unsigned int i = 0; i < nN; ++i)
+            {
+              row[i] += sg.wt[m] * v[i];
+              for (unsigned int j = 0; j < nN; ++j)
+                mass[i * nN + j] += sg.wt[m] * v[i] * v[j];
+            }
+          }
+      }
+    else
+      {
+        mass[0] = 1.0;
+        row[0]  = 1.0;
       }
   }
 
@@ -1640,16 +1850,45 @@ namespace PhaseSpaceRTE
     // rule would refine the coupling points twelvefold without refining the
     // target (the frequency factor does not move the direction)
     const QGauss<1> qn(prm.pn + 1);
+    // the pieces of the frequency interval of the leaf (the coefficients
+    // depend on the frequency): the frequency axis of the coupling points
+    // follows them
+    std::vector<NuSegment> segs;
+    if (nu_aware())
+      nu_segments(c, segs);
     std::array<int, D> axes;
     int                ntan = 0;
     unsigned int       nq   = 1;
     for (int d = 0; d < D; ++d)
-      if (d != nrm)
+      if (d != nrm && (segs.empty() || d < dx + ds))
       {
         axes[ntan++] = d;
         nq *= d < dx ? qx1.size() : (d < dx + ds ? qa1.size() : qn.size());
       }
     std::vector<Coupling> cps;
+    // the point xi with the weight w (without the frequency factor) and the
+    // measure of the frequency factor wnu
+    const auto point = [&](std::array<double, D> &xi, const double w, const double wnu) {
+      Point<dx>     x;
+      Tensor<2, dx> J;
+      map(g, xi.data(), x, J);
+      const Tensor<2, dx> cof = cofactor(J);
+      Tensor<1, dx>       N;
+      for (int a = 0; a < dx; ++a)
+        N[a] = sign * cof[a][nrm];
+      const double phi = AD.lo[0] + hphi * xi[dx];
+      const double mu  = AD.lo[1] + hmu * xi[dx + 1];
+      const double sn  = ProblemData<dx>::direction(phi, mu) * N;
+      if (sn >= 0)
+        return;
+      Tensor<1, 3> nn;
+      for (int a = 0; a < dx; ++a)
+        nn[a] = N[a] / N.norm();
+      cps.clear();
+      double ext = 0;
+      face_couplings(c, f, kind, bid, xi, x, nn, phi, mu, cps, ext);
+      fn(xi, x, -sn * w * hphi * hmu * wnu, phi, mu, cps, ext);
+    };
     for (unsigned int q = 0; q < nq; ++q)
     {
       std::array<double, D> xi;
@@ -1667,25 +1906,22 @@ namespace PhaseSpaceRTE
         xi[d] = rule.point(m)[0];
         w *= rule.weight(m);
       }
-      Point<dx>     x;
-      Tensor<2, dx> J;
-      map(g, xi.data(), x, J);
-      const Tensor<2, dx> cof = cofactor(J);
-      Tensor<1, dx>       N;
-      for (int a = 0; a < dx; ++a)
-        N[a] = sign * cof[a][nrm];
-      const double phi = AD.lo[0] + hphi * xi[dx];
-      const double mu  = AD.lo[1] + hmu * xi[dx + 1];
-      const double sn  = ProblemData<dx>::direction(phi, mu) * N;
-      if (sn >= 0)
+      if (segs.empty())
+      {
+        // the frequency axis has its own rule (it is one of the axes above)
+        point(xi, w, dnu);
         continue;
-      Tensor<1, 3> nn;
-      for (int a = 0; a < dx; ++a)
-        nn[a] = N[a] / N.norm();
-      cps.clear();
-      double ext = 0;
-      face_couplings(c, f, kind, bid, xi, x, nn, phi, mu, cps, ext);
-      fn(xi, x, -sn * w * hphi * hmu * dnu, phi, mu, cps, ext);
+      }
+      for (const NuSegment &sg : segs)
+      {
+        const double mu_sg = sg.width / (sg.hi - sg.lo);
+        for (size_t m = 0; m < sg.pt.size(); ++m)
+        {
+          if constexpr (dn >= 1)
+            xi[dx + ds] = sg.pt[m];
+          point(xi, w, sg.wt[m] * mu_sg);
+        }
+      }
     }
   }
 
@@ -1768,7 +2004,33 @@ namespace PhaseSpaceRTE
       // the frequency factor: the physical width of the frequency box of the
       // element (the measure of the factor; 1 without a frequency axis)
       const double       dnu = ps.nu_width(c);
+      // the pieces of the frequency interval of the element (the kinks of
+      // the coefficients in the frequency) and their mass matrices: they
+      // are used only when the coefficients depend on the frequency
+      std::vector<NuSegment>              segs;
+      std::vector<std::vector<double>>    seg_mass, seg_row;
+      if (nu_aware())
+      {
+        nu_segments(c, segs);
+        for (const auto &sg : segs)
+        {
+          seg_mass.emplace_back();
+          seg_row.emplace_back();
+          nu_segment_matrices(sg, seg_mass.back(), seg_row.back());
+        }
+      }
       const auto &       face_dofs = E.face_dofs;
+      // the physical bounds of the frequency box of the element: the
+      // frequency of a point of the element
+      std::array<double, dn> nlo{}, nhi{};
+      if constexpr (dn >= 1)
+        ps.nu_box(c, nlo, nhi);
+      const auto nu_of = [&](const double xin) -> double {
+        if constexpr (dn >= 1)
+          return std::exp(std::log(nlo[0]) + xin * (std::log(nhi[0]) - std::log(nlo[0])));
+        else
+          return 1.0;
+      };
       const QGauss<dx> & qvol      = vrules[E.px]->q;
       const auto &       qx_val    = vrules[E.px]->val;
       const auto &       qx_grad   = vrules[E.px]->grad;
@@ -1829,27 +2091,65 @@ namespace PhaseSpaceRTE
         const double *psi = &AD.psi[a * nS];
         if (!optics.graded)
         {
-          std::fill(G.begin(), G.end(), 0.0);
-          for (unsigned int q = 0; q < qvol.size(); ++q)
+          if (!segs.empty())
           {
-            const double bq = optics.extinction ? optics.extinction(xq[q], AD.phi[a], AD.mu[a], mat) : beta;
-            for (unsigned int ix = 0; ix < nX; ++ix)
+            // the coefficients depend on the frequency: the element is
+            // assembled piece by piece (the pieces of the frequency
+            // interval of the leaf, between the kinks of the
+            // coefficients). The measure of a piece is its physical width
+            // in nu, the mass matrix its reference integral.
+            for (size_t isg = 0; isg < segs.size(); ++isg)
             {
-              const double vi = qx_val[q][ix] * JxW[q];
-              for (unsigned int jx = 0; jx < nX; ++jx)
-                G[ix * nX + jx] += vi * (AD.s[a] * grad[q][jx] + bq * qx_val[q][jx]);
+              const NuSegment &         sg    = segs[isg];
+              const std::vector<double> &mass  = seg_mass[isg];
+              const double               mu_sg = sg.width / (sg.hi - sg.lo);
+              std::fill(G.begin(), G.end(), 0.0);
+              for (unsigned int q = 0; q < qvol.size(); ++q)
+              {
+                const double bq = extinction_value(xq[q], AD.phi[a], AD.mu[a], sg.nu_mid, mat);
+                for (unsigned int ix = 0; ix < nX; ++ix)
+                {
+                  const double vi = qx_val[q][ix] * JxW[q];
+                  for (unsigned int jx = 0; jx < nX; ++jx)
+                    G[ix * nX + jx] += vi * (AD.s[a] * grad[q][jx] + bq * qx_val[q][jx]);
+                }
+              }
+              for (unsigned int ix = 0; ix < nX; ++ix)
+                for (unsigned int is = 0; is < nS; ++is)
+                  for (unsigned int jx = 0; jx < nX; ++jx)
+                  {
+                    const double gij = AD.w[a] * psi[is] * G[ix * nX + jx] * mu_sg;
+                    for (unsigned int js = 0; js < nS; ++js)
+                      for (unsigned int in = 0; in < nN; ++in)
+                        for (unsigned int jn = 0; jn < nN; ++jn)
+                          A[E.dof(ix, is, in) * n + E.dof(jx, js, jn)] += gij * psi[js] * mass[in * nN + jn];
+                  }
             }
           }
-          for (unsigned int ix = 0; ix < nX; ++ix)
-            for (unsigned int is = 0; is < nS; ++is)
-              for (unsigned int jx = 0; jx < nX; ++jx)
+          else
+          {
+            std::fill(G.begin(), G.end(), 0.0);
+            for (unsigned int q = 0; q < qvol.size(); ++q)
+            {
+              const double bq = optics.extinction ? optics.extinction(xq[q], AD.phi[a], AD.mu[a], mat) : beta;
+              for (unsigned int ix = 0; ix < nX; ++ix)
               {
-                const double gij = AD.w[a] * psi[is] * G[ix * nX + jx] * dnu;
-                for (unsigned int js = 0; js < nS; ++js)
-                  for (unsigned int in = 0; in < nN; ++in)
-                    for (unsigned int jn = 0; jn < nN; ++jn)
-                      A[E.dof(ix, is, in) * n + E.dof(jx, js, jn)] += gij * psi[js] * nu_mass[in * nN + jn];
+                const double vi = qx_val[q][ix] * JxW[q];
+                for (unsigned int jx = 0; jx < nX; ++jx)
+                  G[ix * nX + jx] += vi * (AD.s[a] * grad[q][jx] + bq * qx_val[q][jx]);
               }
+            }
+            for (unsigned int ix = 0; ix < nX; ++ix)
+              for (unsigned int is = 0; is < nS; ++is)
+                for (unsigned int jx = 0; jx < nX; ++jx)
+                {
+                  const double gij = AD.w[a] * psi[is] * G[ix * nX + jx] * dnu;
+                  for (unsigned int js = 0; js < nS; ++js)
+                    for (unsigned int in = 0; in < nN; ++in)
+                      for (unsigned int jn = 0; jn < nN; ++jn)
+                        A[E.dof(ix, is, in) * n + E.dof(jx, js, jn)] += gij * psi[js] * nu_mass[in * nN + jn];
+                }
+          }
         }
         else
         {
@@ -1878,20 +2178,49 @@ namespace PhaseSpaceRTE
               }
           }
         }
-        if (!box_source.empty())
-          for (unsigned int ix = 0; ix < nX; ++ix)
-            for (unsigned int is = 0; is < nS; ++is)
-              for (unsigned int in = 0; in < nN; ++in)
-                b[E.dof(ix, is, in)] += AD.w[a] * box_source[ix] * psi[is] * dnu * nu_row[in];
-        for (unsigned int q = 0; q < qvol.size() && box_source.empty(); ++q)
+        if (!segs.empty())
         {
-          const double src = source_value(xq[q], AD.phi[a], AD.mu[a], mat);
-          if (src != 0.0)
+          // the source depends on the frequency: it is integrated piece by
+          // piece (the pieces of the frequency interval of the leaf)
+          for (size_t isg = 0; isg < segs.size(); ++isg)
+          {
+            const NuSegment &         sg    = segs[isg];
+            const std::vector<double> &row   = seg_row[isg];
+            const double               mu_sg = sg.width / (sg.hi - sg.lo);
+            if (!box_source.empty())
+              for (unsigned int ix = 0; ix < nX; ++ix)
+                for (unsigned int is = 0; is < nS; ++is)
+                  for (unsigned int in = 0; in < nN; ++in)
+                    b[E.dof(ix, is, in)] += AD.w[a] * box_source[ix] * psi[is] * mu_sg * row[in];
+            for (unsigned int q = 0; q < qvol.size() && box_source.empty(); ++q)
+            {
+              const double src = source_nu_value(xq[q], AD.phi[a], AD.mu[a], sg.nu_mid, mat);
+              if (src != 0.0)
+                for (unsigned int ix = 0; ix < nX; ++ix)
+                  for (unsigned int is = 0; is < nS; ++is)
+                    for (unsigned int in = 0; in < nN; ++in)
+                      b[E.dof(ix, is, in)] +=
+                        JxW[q] * AD.w[a] * src * qx_val[q][ix] * psi[is] * mu_sg * row[in];
+            }
+          }
+        }
+        else
+        {
+          if (!box_source.empty())
             for (unsigned int ix = 0; ix < nX; ++ix)
               for (unsigned int is = 0; is < nS; ++is)
                 for (unsigned int in = 0; in < nN; ++in)
-                  b[E.dof(ix, is, in)] +=
-                    JxW[q] * AD.w[a] * src * qx_val[q][ix] * psi[is] * dnu * nu_row[in];
+                  b[E.dof(ix, is, in)] += AD.w[a] * box_source[ix] * psi[is] * dnu * nu_row[in];
+          for (unsigned int q = 0; q < qvol.size() && box_source.empty(); ++q)
+          {
+            const double src = source_value(xq[q], AD.phi[a], AD.mu[a], mat);
+            if (src != 0.0)
+              for (unsigned int ix = 0; ix < nX; ++ix)
+                for (unsigned int is = 0; is < nS; ++is)
+                  for (unsigned int in = 0; in < nN; ++in)
+                    b[E.dof(ix, is, in)] +=
+                      JxW[q] * AD.w[a] * src * qx_val[q][ix] * psi[is] * dnu * nu_row[in];
+          }
         }
       }
 
@@ -1924,10 +2253,13 @@ namespace PhaseSpaceRTE
                 for (const unsigned int bb : rows)
                   A[a * n + bb] += ww * vc[a] * vc[bb];
               double gdata = 0;
+              double nu_pt = 1.0;
+              if constexpr (dn >= 1)
+                nu_pt = nu_of(xi[dx + ds]);
               if (optics.mms)
-                gdata = optics.exact(x, phi, mu);
+                gdata = optics.exact_nu ? optics.exact_nu(x, phi, mu, nu_pt) : optics.exact(x, phi, mu);
               else
-                gdata = ext + (kind == 1 ? inflow_value(x, phi, mu, bid) : 0.0);
+                gdata = ext + (kind == 1 ? inflow_nu_value(x, phi, mu, nu_pt, bid) : 0.0);
               for (const auto &cp : cps)
               {
                 const hf::LeafRef L = forest->find_leaf(cp.point);
@@ -1943,7 +2275,8 @@ namespace PhaseSpaceRTE
                   Eg.fe.N.values(xg + dx + ds, vng.data());
                 const auto &cols = Eg.face_dofs[cp.fcol];
                 if (optics.mms)
-                  gdata -= cp.coef * optics.exact(x, cp.phi, cp.mu);
+                  gdata -= cp.coef * (optics.exact_nu ? optics.exact_nu(x, cp.phi, cp.mu, nu_pt)
+                                                       : optics.exact(x, cp.phi, cp.mu));
                 if (!L.ghost && L.index == i) // the reflected direction lies in the element itself
                 {
                   for (const unsigned int a : rows)
@@ -2101,6 +2434,65 @@ namespace PhaseSpaceRTE
         if constexpr (dn >= 1)
           nqn = qn.size();
         nqx *= nqn;
+        if (!segs.empty())
+        {
+          // the inflow data depends on the frequency: it is evaluated piece
+          // by piece (the pieces of the frequency interval of the leaf)
+          unsigned int nqs = 1;
+          for (int d = 0; d < dx - 1; ++d)
+            nqs *= qx1.size();
+          for (unsigned int q = 0; q < nqs; ++q)
+          {
+            double       xi[D];
+            double       w = 1;
+            unsigned int r = q;
+            for (int d = 0; d < dx; ++d)
+              if (d == nrm)
+                xi[d] = f & 1;
+              else
+              {
+                const unsigned m = r % qx1.size();
+                r /= qx1.size();
+                xi[d] = qx1.point(m)[0];
+                w *= qx1.weight(m);
+              }
+            for (const NuSegment &sg : segs)
+            {
+              const double mu_sg = sg.width / (sg.hi - sg.lo);
+              for (size_t m = 0; m < sg.pt.size(); ++m)
+              {
+                if constexpr (dn >= 1)
+                  xi[dx + ds] = sg.pt[m];
+                const double wn = w * (sg.wt[m] * mu_sg);
+                Point<dx>     x;
+                Tensor<2, dx> J;
+                map(g, xi, x, J);
+                const Tensor<2, dx> cof = cofactor(J);
+                Tensor<1, dx>       N;
+                for (int a = 0; a < dx; ++a)
+                  N[a] = sign * cof[a][nrm];
+                E.fe.X.values(xi, vx.data());
+                E.fe.N.values(xi + dx + ds, vn.data());
+                for (unsigned int a = 0; a < AD.fw.size(); ++a)
+                {
+                  const double sn = AD.fs[a] * N;
+                  if (sn >= 0)
+                    continue;
+                  const double gval = inflow_nu_value(x, AD.fphi[a], AD.fmu[a], sg.nu[m], bid);
+                  if (gval == 0.0)
+                    continue;
+                  const double  ww  = -sn * gval * wn * AD.fw[a];
+                  const double *psi = &AD.fpsi[a * nS];
+                  for (unsigned int ix = 0; ix < nX; ++ix)
+                    for (unsigned int is = 0; is < nS; ++is)
+                      for (unsigned int in = 0; in < nN; ++in)
+                        b[E.dof(ix, is, in)] += ww * vx[ix] * psi[is] * vn[in];
+                }
+              }
+            }
+          }
+          continue;
+        }
         for (unsigned int q = 0; q < nqx; ++q)
         {
           double       xi[D];
@@ -3439,6 +3831,26 @@ namespace PhaseSpaceRTE
     }
   };
   template <int dx, int ds, int dn>
+  struct BoxOperator
+  {
+    static constexpr int    nds = ds; // angular dimension of the operator
+    const Problem<dx, ds, dn> &p;
+    void                    vmult(VectorType &dst, const VectorType &src) const
+    {
+      p.box_vmult(dst, src);
+    }
+  };
+  template <int dx, int ds, int dn>
+  struct BoxPreconditioner
+  {
+    static constexpr int    nds = ds; // angular dimension of the operator
+    const Problem<dx, ds, dn> &p;
+    void                    vmult(VectorType &dst, const VectorType &src) const
+    {
+      p.box_precondition(dst, src);
+    }
+  };
+  template <int dx, int ds, int dn>
   struct MirrorOperator
   {
     static constexpr int    nds = ds; // angular dimension of the operator
@@ -3590,7 +4002,7 @@ namespace PhaseSpaceRTE
   // boxes, Galerkin operator on rank 0, groups of mirror images and the
   // order of the coarse sweep
   template <int dx, int ds, int dn>
-  void Problem<dx, ds, dn>::setup_mirror()
+  void Problem<dx, ds, dn>::setup_mirror(const int box_id)
   {
     TimerOutput::Scope t(timer, "coarse space");
     Timer              clock;
@@ -3632,27 +4044,36 @@ namespace PhaseSpaceRTE
     }
     MirrorCoarse &M = *mirror;
 
+    // the cells of the coarse space: all the local cells (dn = 0) or the
+    // cells of one frequency box (dn >= 1: the coarse space of a box is
+    // built and released with the box)
+    const int32_t c0 = box_id >= 0 ? box.i0 : 0;
+    const int32_t c1 = box_id >= 0 ? box.i1 : forest->n_local();
+
     // boxes: the maximal projections of the leaves (dyadic, so they tile
     // the projected phase space)
     std::vector<CellD> mine;
-    for (const auto &c : forest->local_cells())
+    for (int32_t i = c0; i < c1; ++i)
     {
-      CellD p = c;
+      CellD p = forest->local_cell(i);
       for (int d = 0; d < dx; ++d)
         if (M.axis[d])
           p.x[d] = 0;
+      if constexpr (dn >= 1) // the coarse basis is constant in the frequency
+        for (int d = 0; d < dn; ++d)
+          p.x[dx + ds + d] = 0;
       mine.push_back(p);
     }
     std::sort(mine.begin(), mine.end());
     mine.erase(std::unique(mine.begin(), mine.end()), mine.end());
-    const unsigned int P     = Utilities::MPI::n_mpi_processes(comm);
+    const unsigned int P     = Utilities::MPI::n_mpi_processes(op_comm);
     int                bytes = mine.size() * sizeof(CellD);
     std::vector<int>   counts(P), displs(P, 0);
-    MPI_Allgather(&bytes, 1, MPI_INT, counts.data(), 1, MPI_INT, comm);
+    MPI_Allgather(&bytes, 1, MPI_INT, counts.data(), 1, MPI_INT, op_comm);
     for (unsigned int r = 1; r < P; ++r)
       displs[r] = displs[r - 1] + counts[r - 1];
     std::vector<CellD> all((displs.back() + counts.back()) / sizeof(CellD));
-    MPI_Allgatherv(mine.data(), bytes, MPI_BYTE, all.data(), counts.data(), displs.data(), MPI_BYTE, comm);
+    MPI_Allgatherv(mine.data(), bytes, MPI_BYTE, all.data(), counts.data(), displs.data(), MPI_BYTE, op_comm);
     std::sort(all.begin(), all.end());
     all.erase(std::unique(all.begin(), all.end()), all.end());
     M.boxes.clear();
@@ -3672,8 +4093,8 @@ namespace PhaseSpaceRTE
       n_kept += !M.axis[d];
     M.nb   = (1u << n_kept) * nS;
     M.size = M.boxes.size() * M.nb;
-    M.of_local.resize(forest->n_local());
-    for (int32_t i = 0; i < forest->n_local(); ++i)
+    M.of_local.assign(forest->n_local(), -1);
+    for (int32_t i = c0; i < c1; ++i)
       M.of_local[i] = mirror_box(forest->local_cell(i));
 
     // Galerkin products P_i^T A_ij P_j of the local rows; blocks from mirror
@@ -3686,6 +4107,7 @@ namespace PhaseSpaceRTE
     };
     std::map<std::pair<int32_t, int32_t>, Block> blocks;
     std::vector<double> Pi(n * nb), Pj(n * nb), Ai(n * n), T(n * nb), e(n), col(n);
+    const int32_t        cell0 = c0;
     const auto add = [&](const int32_t I, const int32_t J, const int kind, const std::vector<unsigned int> *rows) {
       Block &blk = blocks[{I, J}];
       blk.kind |= kind;
@@ -3700,7 +4122,7 @@ namespace PhaseSpaceRTE
               blk.v[b * nb + d] += pa[b] * T[a * nb + d];
       }
     };
-    for (int32_t i = 0; i < forest->n_local(); ++i)
+    for (int32_t i = cell0; i < c1; ++i)
     {
       const CellD & c = forest->local_cell(i);
       const int32_t I = M.of_local[i];
@@ -3760,17 +4182,18 @@ namespace PhaseSpaceRTE
     }
     blocks.clear();
     int cnt = buf.size();
-    MPI_Gather(&cnt, 1, MPI_INT, counts.data(), 1, MPI_INT, 0, comm);
+    MPI_Gather(&cnt, 1, MPI_INT, counts.data(), 1, MPI_INT, op_root, op_comm);
     std::vector<double> allb;
-    if (rank == 0)
+    if (op_rank == op_root)
     {
       for (unsigned int r = 1; r < P; ++r)
         displs[r] = displs[r - 1] + counts[r - 1];
       allb.resize(size_t(displs.back()) + counts.back());
     }
-    MPI_Gatherv(buf.data(), cnt, MPI_DOUBLE, allb.data(), counts.data(), displs.data(), MPI_DOUBLE, 0, comm);
+    MPI_Gatherv(buf.data(), cnt, MPI_DOUBLE, allb.data(), counts.data(), displs.data(), MPI_DOUBLE, op_root,
+                op_comm);
     buf = std::vector<double>();
-    if (rank == 0)
+    if (op_rank == op_root)
     {
       for (size_t p = 0; p < allb.size(); p += 3 + nb * nb)
       {
@@ -3966,6 +4389,9 @@ namespace PhaseSpaceRTE
     for (int d = 0; d < dx; ++d)
       if (mirror->axis[d])
         p.x[d] = 0;
+    if constexpr (dn >= 1) // the coarse basis is constant in the frequency
+      for (int d = 0; d < dn; ++d)
+        p.x[dx + ds + d] = 0;
     for (;;)
     {
       const auto it = std::lower_bound(mirror->boxes.begin(), mirror->boxes.end(), p);
@@ -3984,6 +4410,7 @@ namespace PhaseSpaceRTE
   {
     const ElementFE &  E0    = base_fe();
     const unsigned int nX = E0.nX, nS = E0.nS;
+    const unsigned int nN = E0.nN;
     const auto &       fe    = E0.fe;
     const CellD &      B     = mirror->boxes[box];
     const double       scale = double(c.length()) / B.length();
@@ -3995,6 +4422,9 @@ namespace PhaseSpaceRTE
         double xi[D];
         fe.X.node(ix, xi);
         fe.S.node(is, xi + dx);
+        if constexpr (dn >= 1) // the coarse basis is constant in the frequency
+          for (int d = 0; d < dn; ++d)
+            xi[dx + ds + d] = 0.0;
         for (int d = 0; d < D; ++d)
           xi[d] = scale * xi[d] + double(c.x[d] - B.x[d]) / B.length();
         fe.S.values(xi + dx, vs);
@@ -4009,6 +4439,9 @@ namespace PhaseSpaceRTE
           for (unsigned int js = 0; js < nS; ++js)
             row[jb * nS + js] = vx * vs[js];
         }
+        if constexpr (dn >= 1)
+          for (unsigned int in = 1; in < nN; ++in)
+            std::copy(row, row + mirror->nb, P + size_t((ix * nS + is) * nN + in) * mirror->nb);
       }
   }
 
@@ -4031,7 +4464,8 @@ namespace PhaseSpaceRTE
           for (unsigned int k = 0; k < nb; ++k)
             rb[k] += P[a * nb + k] * ri[a];
     }
-    MPI_Reduce(rank == 0 ? MPI_IN_PLACE : rc.begin(), rc.begin(), rc.size(), MPI_DOUBLE, MPI_SUM, 0, comm);
+    MPI_Reduce(op_rank == op_root ? MPI_IN_PLACE : rc.begin(), rc.begin(), rc.size(), MPI_DOUBLE, MPI_SUM, op_root,
+               op_comm);
   }
 
 
@@ -4064,9 +4498,9 @@ namespace PhaseSpaceRTE
   void Problem<dx, ds, dn>::mirror_fine(const Vector<double> &x, Vector<double> &y) const
   {
     Vector<double> xa(mirror->size);
-    if (rank == 0)
+    if (op_rank == op_root)
       xa = x;
-    MPI_Bcast(xa.begin(), xa.size(), MPI_DOUBLE, 0, comm);
+    MPI_Bcast(xa.begin(), xa.size(), MPI_DOUBLE, op_root, op_comm);
     VectorType z(partitioner), w(partitioner);
     mirror_prolongate(xa, z);
     if (n_bslots > 0)
@@ -4092,7 +4526,7 @@ namespace PhaseSpaceRTE
     if (any_scattering || n_bslots > 0 || brdf_K > 0)
     {
       int go = 1;
-      MPI_Bcast(&go, 1, MPI_INT, 0, comm);
+      MPI_Bcast(&go, 1, MPI_INT, op_root, op_comm);
       mirror_fine(src, dst);
     }
     else
@@ -4159,7 +4593,7 @@ namespace PhaseSpaceRTE
     ++mirror->n_solves;
     ec.reinit(mirror->size);
     const bool fine = any_scattering || n_bslots > 0 || brdf_K > 0;
-    if (rank == 0)
+    if (op_rank == op_root)
     {
       SolverControl control(5000, prm.coarse_tol * rc.l2_norm());
       if (rc.l2_norm() > 0)
@@ -4167,19 +4601,19 @@ namespace PhaseSpaceRTE
       mirror->n_inner += control.last_step();
       int go = 0;
       if (fine)
-        MPI_Bcast(&go, 1, MPI_INT, 0, comm);
+        MPI_Bcast(&go, 1, MPI_INT, op_root, op_comm);
     }
     else if (fine)
       for (;;)
       {
         int go;
-        MPI_Bcast(&go, 1, MPI_INT, 0, comm);
+        MPI_Bcast(&go, 1, MPI_INT, op_root, op_comm);
         if (!go)
           break;
         Vector<double> x, y;
         mirror_fine(x, y);
       }
-    MPI_Bcast(ec.begin(), ec.size(), MPI_DOUBLE, 0, comm);
+    MPI_Bcast(ec.begin(), ec.size(), MPI_DOUBLE, op_root, op_comm);
   }
 
 
@@ -4206,10 +4640,390 @@ namespace PhaseSpaceRTE
   }
 
 
+  // ---------------------------------------------------------------------
+  // The solve per frequency box (dn >= 1)
+  //
+  // The frequency axis has no transport coupling: the cells of a
+  // frequency box couple only to the cells of the same box. The boxes are
+  // independent blocks of the operator and every box is solved on its
+  // own: with its own Krylov basis (the memory of the basis is the size
+  // of the box, not of the whole phase space), its own convergence test,
+  // its own transport sweep and its own coarse space (built with the box
+  // and released with it, so that the coarse operators of the boxes are
+  // never in memory at the same time). The ranks that own no cell of the
+  // box take part in the collectives but do no work.
+  // ---------------------------------------------------------------------
+
+  // The state of a frequency box: its local cells (a range of the local
+  // cells: the global order is by tree and the trees of a frequency box
+  // are consecutive), its flow order and its ghosts.
+  template <int dx, int ds, int dn>
+  void Problem<dx, ds, dn>::build_box(const int k)
+  {
+    const int32_t N  = forest->n_local();
+    int32_t       i0 = N, i1 = 0;
+    for (int32_t i = 0; i < N; ++i)
+      if (ps.tree_n(forest->local_cell(i).tree) == k)
+      {
+        if (i0 == N)
+          i0 = i;
+        i1 = i + 1;
+      }
+    box.id = k;
+    box.i0 = i0;
+    box.i1 = i1;
+    // the flow order of the box: the flow order of the whole phase space
+    // restricted to the box is a flow order of the box (the couplings
+    // never leave the box)
+    box.order.clear();
+    for (const int32_t i : order)
+      if (i >= i0 && i < i1)
+        box.order.push_back(i);
+    // the ghosts of the box: the ones its cells read
+    box.n_ghost = 0;
+    {
+      std::vector<char> seen(forest->n_ghosts(), 0);
+      for (int32_t i = i0; i < i1; ++i)
+        for (int64_t j = row_start[i]; j < row_start[i + 1]; ++j)
+          if (offs[j].col < 0)
+          {
+            const int32_t g = -offs[j].col - 1;
+            if (!seen[g])
+            {
+              seen[g] = 1;
+              ++box.n_ghost;
+            }
+          }
+    }
+  }
+
+
+  // dst = A src on the box: the same as vmult(), with the cells outside
+  // the box left at zero (the operator is block diagonal in the frequency:
+  // the frequency axis has no transport coupling). The scattering and the
+  // diffuse and BRDF walls are not built with a frequency axis.
+  template <int dx, int ds, int dn>
+  void Problem<dx, ds, dn>::box_vmult(VectorType &dst, const VectorType &src) const
+  {
+    dst = 0;
+    src.update_ghost_values();
+    const double *s_loc = src.begin();
+    double        xg[max_block], y[max_block];
+    for (int32_t i = box.i0; i < box.i1; ++i)
+    {
+      const ElementFE &E = efe(i);
+      double *         d = ldofs(dst, i);
+      lu_vmult(&diag[diag_start[i]], &piv[layout.local_start[i]], E.n, ldofs(src, i), d);
+      for (int64_t k = row_start[i]; k < row_start[i + 1]; ++k)
+      {
+        const OffBlock &ob   = offs[k];
+        const double *  xs   = ob.col >= 0 ? s_loc + layout.local_start[ob.col] :
+                                            s_loc + layout.n_owned() + layout.ghost_start[-ob.col - 1];
+        const auto &    rows = E.face_dofs[ob.frow];
+        const auto &    cols = cfe(ob.col).face_dofs[ob.fcol];
+        for (unsigned int j = 0; j < cols.size(); ++j)
+          xg[j] = xs[cols[j]];
+        const double *Bv = &off_vals[ob.offset];
+        for (unsigned int a = 0; a < rows.size(); ++a)
+        {
+          double s = 0;
+          for (unsigned int j = 0; j < cols.size(); ++j)
+            s += Bv[a * cols.size() + j] * xg[j];
+          y[a] = s;
+        }
+        for (unsigned int a = 0; a < rows.size(); ++a)
+          d[rows[a]] += y[a];
+      }
+    }
+    src.zero_out_ghost_values();
+  }
+
+
+  // The transport sweep of the box. The couplings never leave the box, so
+  // the schedule of the whole phase space is used: the cells of the box
+  // are solved in the same order and the same way as in the sweep of the
+  // whole phase space, the values of the other boxes are never read.
+  template <int dx, int ds, int dn>
+  void Problem<dx, ds, dn>::box_sweep(VectorType &dst, const VectorType &src) const
+  {
+    double *      y   = dst.begin();
+    const double *r   = src.begin();
+    const int     tag = n_sweeps++ % 8192;
+    const double  t0  = MPI_Wtime();
+    dst = 0; // the cells outside the box
+    if (send_ranks.empty() && recv_ranks.empty())
+    {
+      for (const int32_t i : box.order)
+        solve_element(i, y, r);
+      sweep_time += MPI_Wtime() - t0;
+      return;
+    }
+
+    const size_t         batch = 16 * (max_n + 1); // values of 16 elements
+    std::vector<int32_t> deps(n_deps);
+    std::priority_queue<int32_t, std::vector<int32_t>, std::greater<int32_t>> ready;
+    for (const int32_t i : box.order)
+      if (deps[i] == 0)
+        ready.push(sweep_key[i]);
+
+    std::vector<std::vector<double>> out(send_ranks.size());
+    std::deque<std::vector<double>>  in_flight;
+    std::vector<MPI_Request>         reqs;
+    const auto                       flush = [&](const size_t d) {
+      if (out[d].empty())
+        return;
+      in_flight.push_back(std::move(out[d]));
+      out[d] = std::vector<double>();
+      out[d].reserve(batch);
+      reqs.emplace_back();
+      MPI_Isend(in_flight.back().data(), in_flight.back().size(), MPI_DOUBLE, send_ranks[d], tag,
+                sweep_comm, &reqs.back());
+    };
+    std::vector<double> in;
+    int32_t             received = 0;
+    const auto          receive  = [&](const bool block) {
+      MPI_Status st;
+      int        flag = 1, count;
+      if (block)
+        MPI_Probe(MPI_ANY_SOURCE, tag, sweep_comm, &st);
+      else
+        MPI_Iprobe(MPI_ANY_SOURCE, tag, sweep_comm, &flag, &st);
+      if (!flag)
+        return false;
+      MPI_Get_count(&st, MPI_DOUBLE, &count);
+      in.resize(count);
+      MPI_Recv(in.data(), count, MPI_DOUBLE, st.MPI_SOURCE, tag, sweep_comm, MPI_STATUS_IGNORE);
+      const int32_t *slot = &recv_ghost[recv_start[recv_index[st.MPI_SOURCE]]];
+      for (int c = 0; c < count;)
+      {
+        const int32_t g  = slot[int32_t(in[c])];
+        const int     ng = layout.n_ghost_dofs(g);
+        std::copy(&in[c + 1], &in[c + 1 + ng], &ghost_vals[layout.ghost_start[g]]);
+        c += ng + 1;
+        ++received;
+        for (int32_t k = gread_start[g]; k < gread_start[g + 1]; ++k)
+          if (--deps[gread[k]] == 0)
+            ready.push(sweep_key[gread[k]]);
+      }
+      return true;
+    };
+
+    int32_t last_depth = 0;
+    for (int32_t n_done = 0; n_done < int32_t(box.order.size());)
+    {
+      if (ready.empty())
+      {
+        for (size_t d = 0; d < out.size(); ++d)
+          flush(d);
+        const double t1 = MPI_Wtime();
+        receive(true);
+        sweep_wait += MPI_Wtime() - t1;
+        continue;
+      }
+      const int32_t key = ready.top();
+      ready.pop();
+      if (sweep_depth[key] < last_depth) // the more urgent values leave now
+        for (size_t d = 0; d < out.size(); ++d)
+          flush(d);
+      last_depth      = sweep_depth[key];
+      const int32_t i  = sweep_order[key];
+      solve_element(i, y, r);
+      ++n_done;
+      for (int32_t k = down_start[i]; k < down_start[i + 1]; ++k)
+        if (--deps[down[k]] == 0)
+          ready.push(sweep_key[down[k]]);
+      for (int32_t k = rout_start[i]; k < rout_start[i + 1]; ++k)
+      {
+        auto &o = out[rout[k].first];
+        o.push_back(rout[k].second);
+        o.insert(o.end(), y + layout.local_start[i], y + layout.local_start[i + 1]);
+        if (o.size() >= batch)
+          flush(rout[k].first);
+      }
+      if ((n_done & 31) == 0)
+        while (receive(false))
+          ;
+    }
+    for (size_t d = 0; d < out.size(); ++d)
+      flush(d);
+    const double t1 = MPI_Wtime();
+    while (received < box.n_ghost) // the values of the ghosts of the box
+      receive(true);
+    MPI_Waitall(reqs.size(), reqs.data(), MPI_STATUSES_IGNORE);
+    sweep_wait += MPI_Wtime() - t1;
+    sweep_time += MPI_Wtime() - t0;
+  }
+
+
+  // rc = P^T r on rank 0 (the coarse test functions are sums of fine ones)
+  template <int dx, int ds, int dn>
+  void Problem<dx, ds, dn>::box_restrict(const VectorType &r, Vector<double> &rc) const
+  {
+    const unsigned int  nb = mirror->nb, n = base_fe().n;
+    std::vector<double> P(n * nb);
+    rc.reinit(mirror->size);
+    for (int32_t i = box.i0; i < box.i1; ++i)
+    {
+      const int32_t b = mirror->of_local[i];
+      mirror_prolongation(forest->local_cell(i), b, P.data());
+      const double *ri = r.begin() + layout.local_start[i];
+      double *      rb = rc.begin() + size_t(b) * nb;
+      for (unsigned int a = 0; a < n; ++a)
+        if (ri[a] != 0.0)
+          for (unsigned int k = 0; k < nb; ++k)
+            rb[k] += P[a * nb + k] * ri[a];
+    }
+    MPI_Reduce(op_rank == op_root ? MPI_IN_PLACE : rc.begin(), rc.begin(), rc.size(), MPI_DOUBLE, MPI_SUM, op_root,
+               op_comm);
+  }
+
+
+  // z = P ec (ec on all ranks)
+  template <int dx, int ds, int dn>
+  void Problem<dx, ds, dn>::box_prolongate(const Vector<double> &ec, VectorType &z) const
+  {
+    const unsigned int  nb = mirror->nb, n = base_fe().n;
+    std::vector<double> P(n * nb);
+    z = 0; // the cells outside the box
+    for (int32_t i = box.i0; i < box.i1; ++i)
+    {
+      const int32_t b = mirror->of_local[i];
+      mirror_prolongation(forest->local_cell(i), b, P.data());
+      const double *eb = ec.begin() + size_t(b) * nb;
+      double *      zi = z.begin() + layout.local_start[i];
+      for (unsigned int a = 0; a < n; ++a)
+      {
+        double v = 0;
+        for (unsigned int k = 0; k < nb; ++k)
+          v += P[a * nb + k] * eb[k];
+        zi[a] = v;
+      }
+    }
+  }
+
+
+  // The preconditioner of the box: without a coarse space one transport
+  // sweep, with coarse=mirror the coarse correction of the box first and
+  // then a sweep on the remaining residual.
+  template <int dx, int ds, int dn>
+  void Problem<dx, ds, dn>::box_precondition(VectorType &dst, const VectorType &src) const
+  {
+    if (!mirror)
+    {
+      box_sweep(dst, src);
+      return;
+    }
+    Vector<double> rc, ec;
+    box_restrict(src, rc);
+    mirror_solve(ec, rc);
+    VectorType z(partitioner), t(partitioner);
+    box_prolongate(ec, z);
+    box_vmult(t, z);
+    t.sadd(-1., 1., src);
+    box_sweep(dst, t);
+    dst += z;
+  }
+
+
+  // The solve of the frequency boxes: every box is solved on its own.
+  template <int dx, int ds, int dn>
+  unsigned int Problem<dx, ds, dn>::solve_by_box()
+  {
+    TimerOutput::Scope t(timer, "solve");
+    // the exactly representable cases start from zero (the transferred
+    // solution would already be exact)
+    if (data.test_case == ProblemData<dx>::Case::equilibrium ||
+        data.test_case == ProblemData<dx>::Case::linear || optics.discrete)
+      solution = 0;
+    unsigned int its = 0;
+    double       t_setup = 0;
+    // the work vectors of the boxes: the solution and the right hand side
+    // of the box (the cells outside the box are zero)
+    VectorType xb(partitioner), rb(partitioner);
+    for (unsigned int k = 0; k < prm.nnu; ++k)
+    {
+      build_box(int(k));
+      const int32_t nc      = box.i1 - box.i0;
+      unsigned int  its_box = 0;
+      double        t_box = 0, t_coarse = 0, nboxes = 0, ndofs = 0;
+      // the coarse space of the box: it is built with the box and
+      // released with it, so that the coarse operators of the boxes are
+      // never in memory at the same time. All the ranks take part in the
+      // collectives, the ranks that own no cell of the box contribute
+      // nothing.
+      if (prm.coarse == "mirror")
+      {
+        mirror.reset();
+        setup_mirror(int(k));
+        t_coarse = mirror->setup_time;
+        nboxes   = mirror->boxes.size();
+        ndofs    = mirror->size;
+      }
+      // the right hand side and the initial guess of the box (the cells
+      // outside the box are zero: the operator is block diagonal in the
+      // frequency)
+      xb = 0;
+      rb = 0;
+      for (int32_t i = box.i0; i < box.i1; ++i)
+      {
+        std::copy(rhs.begin() + layout.local_start[i], rhs.begin() + layout.local_start[i + 1],
+                  rb.begin() + layout.local_start[i]);
+        std::copy(solution.begin() + layout.local_start[i], solution.begin() + layout.local_start[i + 1],
+                  xb.begin() + layout.local_start[i]);
+      }
+      const double bnorm = rb.l2_norm();
+      if (bnorm == 0)
+      {
+        for (int32_t i = box.i0; i < box.i1; ++i)
+          std::fill(solution.begin() + layout.local_start[i], solution.begin() + layout.local_start[i + 1], 0.0);
+      }
+      else
+      {
+        SolverControl control(prm.max_its, prm.tol * bnorm);
+        Timer          clock;
+        fgmres<ds>(BoxOperator<dx, ds, dn>{*this}, xb, rb, BoxPreconditioner<dx, ds, dn>{*this}, control, 98);
+        its_box = control.last_step();
+        t_box   = clock.wall_time();
+        // the solution of the box back into the global vector
+        for (int32_t i = box.i0; i < box.i1; ++i)
+        {
+          const unsigned int n = base_fe().n;
+          for (unsigned int a = 0; a < n; ++a)
+            solution.begin()[layout.local_start[i] + a] += xb.begin()[layout.local_start[i] + a];
+        }
+      }
+      // the report of the box
+      double tmax[5] = {t_box, t_coarse, nboxes, ndofs,
+                        double(mirror ? mirror->n_inner : 0u)};
+      MPI_Allreduce(MPI_IN_PLACE, tmax, 5, MPI_DOUBLE, MPI_MAX, comm);
+      its += its_box;
+      t_setup += tmax[1];
+      if (rank == 0)
+        pcout << "      frequency box " << k << ": " << its_box << " iterations, " << std::setprecision(3) << tmax[0]
+              << " s";
+      if (rank == 0 && prm.coarse == "mirror")
+        pcout << ", coarse space " << tmax[2] << " boxes, " << tmax[3] << " dofs, setup " << tmax[1] << " s, "
+              << static_cast<unsigned int>(tmax[4]) << " coarse inner iterations";
+      if (rank == 0)
+        pcout << std::endl;
+    }
+    if (rank == 0 && prm.coarse == "mirror")
+      pcout << "      coarse space of the boxes: " << t_setup << " s in total" << std::endl;
+    return its;
+  }
+
+
   template <int dx, int ds, int dn>
   unsigned int Problem<dx, ds, dn>::solve()
   {
     TimerOutput::Scope t(timer, "solve");
+    // the frequency boxes are independent blocks of the operator: every
+    // box is solved on its own (dn >= 1). The scattering is not built
+    // with a frequency axis, so the blocks of the operator are the
+    // elements themselves.
+    if constexpr (dn >= 1)
+      if (!any_scattering)
+        return solve_by_box();
     // the exactly representable cases start from zero (the transferred
     // solution would already be exact)
     if (data.test_case == ProblemData<dx>::Case::equilibrium ||
@@ -7002,7 +7816,8 @@ namespace PhaseSpaceRTE
             << std::endl;
       if (ref < 0)
         ref = rel;
-      else
+      else if (!nu_aware()) // the coefficients depend on the frequency: the
+        // boxes then solve different problems and their errors differ
         AssertThrow(std::abs(rel - ref) <= 1e-10 * std::max(1.0, ref),
                     ExcMessage("the frequency boxes disagree: the error is not the same in every box"));
     }
@@ -7276,7 +8091,10 @@ namespace PhaseSpaceRTE
     {
       const unsigned int  nb     = optics.ec_bins;
       const double        factor = ProblemData<dx>::mu_symmetric ? 2.0 : 1.0;
-      std::vector<double> P(nb + 2, 0.0); // bins, then F_0, F_1
+      // the groups: the frequency boxes (dn >= 1) or the whole phase space
+      const unsigned int  ngrp   = (dn >= 1) ? prm.nnu : 1;
+      std::vector<double> P(size_t(ngrp) * (nb + 2), 0.0); // bins, then F_0, F_1
+      std::vector<double> M(ngrp, 0.0);                    // the measure of the group
       const QGauss<dx>    qx(3);
       const QGauss<1>     qf(3);
       const QIterated<2>  qa(QGauss<1>(3), 4);
@@ -7288,6 +8106,13 @@ namespace PhaseSpaceRTE
         const AngularData &AD  = ang[ang_of[i]];
         const double       hphi = AD.hi[0] - AD.lo[0], hmu = AD.hi[1] - AD.lo[1];
         double             xi[D] = {};
+        // the group of the element (its frequency box) and the pieces of its
+        // frequency interval
+        const unsigned int     grp = ps.tree_n(c.tree);
+        const size_t           off = size_t(grp) * (nb + 2);
+        std::vector<NuSegment> segs;
+        if constexpr (dn >= 1)
+          nu_segments(c, segs);
         // x range of the (axis-parallel) cell and the bins it overlaps
         double             xe[2];
         for (int e = 0; e < 2; ++e)
@@ -7321,11 +8146,31 @@ namespace PhaseSpaceRTE
               const double phi = AD.phi[a], mu = AD.mu[a];
               xi[dx]           = (phi - AD.lo[0]) / hphi;
               xi[dx + 1]       = (mu - AD.lo[1]) / hmu;
-              const double u   = efe(i).fe.value(ldofs(solution, i), xi);
-              const double bq  = optics.extinction ? optics.extinction(x, phi, mu, mat) : data.beta;
-              sum += AD.w[a] * (source_value(x, phi, mu, mat) - bq * u);
+              if constexpr (dn >= 1)
+                {
+                  // the pieces of the frequency interval: the net loss of a
+                  // frequency box is the integral over the frequency
+                  for (const NuSegment &sg : segs)
+                  {
+                    const double mu_sg = sg.width / (sg.hi - sg.lo);
+                    for (size_t m = 0; m < sg.pt.size(); ++m)
+                    {
+                      xi[dx + ds] = sg.pt[m];
+                      const double u  = efe(i).fe.value(ldofs(solution, i), xi);
+                      const double bq = extinction_value(x, phi, mu, sg.nu[m], mat);
+                      const double sq = source_nu_value(x, phi, mu, sg.nu[m], mat);
+                      sum += AD.w[a] * (sq - bq * u) * (sg.wt[m] * mu_sg);
+                    }
+                  }
+                }
+              else
+                {
+                  const double u   = efe(i).fe.value(ldofs(solution, i), xi);
+                  const double bq  = optics.extinction ? optics.extinction(x, phi, mu, mat) : data.beta;
+                  sum += AD.w[a] * (source_value(x, phi, mu, mat) - bq * u);
+                }
             }
-            P[b] += factor * JxW * sum;
+            P[off + b] += factor * JxW * sum;
           }
         }
         // incident flux on the walls x = 0 (F_0) and x = 1 (F_1)
@@ -7352,30 +8197,112 @@ namespace PhaseSpaceRTE
               const double sn = dir3(AD.lo[0] + hphi * xi[dx], AD.lo[1] + hmu * xi[dx + 1]) * nn;
               if (sn <= 0)
                 continue;
-              P[nb + fw] += factor * dl * qa.weight(a) * hphi * hmu * sn * efe(i).fe.value(ldofs(solution, i), xi);
+              if constexpr (dn >= 1)
+                {
+                  for (const NuSegment &sg : segs)
+                  {
+                    const double mu_sg = sg.width / (sg.hi - sg.lo);
+                    for (size_t m = 0; m < sg.pt.size(); ++m)
+                    {
+                      xi[dx + ds] = sg.pt[m];
+                      P[off + nb + fw] += factor * dl * qa.weight(a) * hphi * hmu * sn *
+                                          (sg.wt[m] * mu_sg) * efe(i).fe.value(ldofs(solution, i), xi);
+                    }
+                  }
+                }
+              else
+                P[nb + fw] += factor * dl * qa.weight(a) * hphi * hmu * sn * efe(i).fe.value(ldofs(solution, i), xi);
             }
           }
         }
       }
-      MPI_Allreduce(MPI_IN_PLACE, P.data(), nb + 2, MPI_DOUBLE, MPI_SUM, comm);
+      MPI_Allreduce(MPI_IN_PLACE, P.data(), int(ngrp * (nb + 2)), MPI_DOUBLE, MPI_SUM, comm);
+      // the measure of the groups: the physical width of the frequency box
+      // (the net loss of a box is the integral over the frequency)
+      for (unsigned int grp = 0; grp < ngrp; ++grp)
+      {
+        if constexpr (dn >= 1)
+          {
+            const double w  = (std::log(prm.nu_hi) - std::log(prm.nu_lo)) / prm.nnu;
+            const double lo = std::exp(std::log(prm.nu_lo) + grp * w);
+            const double hi = std::exp(std::log(prm.nu_lo) + (grp + 1) * w);
+            M[grp] = hi - lo;
+          }
+        else
+          M[grp] = 1.0;
+      }
+      // the totals over the frequency boxes
+      std::vector<double> Pt(nb + 2, 0.0);
+      for (unsigned int grp = 0; grp < ngrp; ++grp)
+        for (unsigned int k = 0; k < nb + 2; ++k)
+          Pt[k] += P[size_t(grp) * (nb + 2) + k];
+      const auto rho = [&](const int w) {
+        const auto it = optics.walls.find(w);
+        return it == optics.walls.end() ? 0.0 : it->second.rho_s + it->second.rho_d;
+      };
+      // the diagnostics per frequency box (dn >= 1)
+      nu_net_loss.assign(ngrp, 0.0);
+      nu_wall_out.assign(ngrp, 0.0);
+      nu_f0.assign(ngrp, 0.0);
+      nu_f1.assign(ngrp, 0.0);
+      nu_measure.assign(ngrp, 0.0);
+      for (unsigned int grp = 0; grp < ngrp; ++grp)
+      {
+        const double *p = &P[size_t(grp) * (nb + 2)];
+        double       tot = 0.0;
+        for (unsigned int k = 0; k < nb; ++k)
+          tot += p[k];
+        nu_net_loss[grp] = tot;
+        nu_wall_out[grp] = (1.0 - rho(0)) * p[nb] + (1.0 - rho(1)) * p[nb + 1];
+        nu_f0[grp]       = p[nb];
+        nu_f1[grp]       = p[nb + 1];
+        nu_measure[grp]  = M[grp];
+      }
+      double total = 0.0;
+      for (unsigned int k = 0; k < nb; ++k)
+        total += Pt[k];
+      const double out_flux = (1.0 - rho(0)) * Pt[nb] + (1.0 - rho(1)) * Pt[nb + 1];
+      ec_net_loss = total;
+      ec_wall_out = out_flux;
       if (rank == 0)
       {
-        double total = 0.0;
-        for (unsigned int k = 0; k < nb; ++k)
-          total += P[k];
-        const auto   rho = [&](const int w) {
-          const auto it = optics.walls.find(w);
-          return it == optics.walls.end() ? 0.0 : it->second.rho_s + it->second.rho_d;
-        };
-        const double out_flux = (1.0 - rho(0)) * P[nb] + (1.0 - rho(1)) * P[nb + 1];
         std::ofstream out(prm.output + "/ecloss-" + suffix);
         out << "# total_net_loss," << std::setprecision(12) << total << ",wall_outflow," << out_flux
-            << ",F0," << P[nb] << ",F1," << P[nb + 1] << std::endl;
+            << ",F0," << Pt[nb] << ",F1," << Pt[nb + 1] << std::endl;
         out << "x,P" << std::endl;
         for (unsigned int k = 0; k < nb; ++k)
-          out << (k + 0.5) / nb << ',' << P[k] * nb << std::endl;
+          out << (k + 0.5) / nb << ',' << Pt[k] * nb << std::endl;
         pcout << "      ec-slab: net loss " << std::setprecision(8) << total << ", wall outflow " << out_flux
               << " (ratio " << (total != 0 ? out_flux / total : 0.0) << ")" << std::endl;
+        // the net loss of every frequency box (the integral over the
+        // frequency and the normalized value per unit of frequency)
+        if (ngrp > 1)
+        {
+          const double w  = (std::log(prm.nu_hi) - std::log(prm.nu_lo)) / prm.nnu;
+          std::ofstream on(prm.output + "/ecloss-nu-" + suffix);
+          on << std::setprecision(12);
+          on << "nu_box,nu_lo,nu_hi,net_loss,net_loss_norm,wall_outflow,wall_outflow_norm,F0,F1,ratio,dofs"
+             << std::endl;
+          for (unsigned int grp = 0; grp < ngrp; ++grp)
+          {
+            const double lo = std::exp(std::log(prm.nu_lo) + grp * w);
+            const double hi = std::exp(std::log(prm.nu_lo) + (grp + 1) * w);
+            const double m  = M[grp] != 0 ? M[grp] : 1.0;
+            on << grp << ',' << lo << ',' << hi << ',' << nu_net_loss[grp] << ',' << nu_net_loss[grp] / m << ','
+               << nu_wall_out[grp] << ',' << nu_wall_out[grp] / m << ',' << nu_f0[grp] << ',' << nu_f1[grp] << ','
+               << (nu_net_loss[grp] != 0 ? nu_wall_out[grp] / nu_net_loss[grp] : 0.0) << ','
+               << (grp < nu_dofs.size() ? nu_dofs[grp] : 0) << std::endl;
+          }
+          // the profile in x of every frequency box
+          std::ofstream op(prm.output + "/ecloss-nuprof-" + suffix);
+          op << "nu_box,x,P" << std::endl;
+          for (unsigned int grp = 0; grp < ngrp; ++grp)
+          {
+            const double *p = &P[size_t(grp) * (nb + 2)];
+            for (unsigned int k = 0; k < nb; ++k)
+              op << grp << ',' << (k + 0.5) / nb << ',' << p[k] * nb << std::endl;
+          }
+        }
       }
     }
     if (optics.temperature)
@@ -7894,10 +8821,11 @@ namespace PhaseSpaceRTE
             << std::setprecision(3) << (pn > 0 ? pe / pn : 0.0) << std::setw(13)
             << (in > 0 ? ie / in : 0.0) << std::setw(15) << me << std::defaultfloat
             << std::setw(10) << std::setprecision(4) << clock.wall_time() << std::endl;
-      if (mirror)
-        pcout << "      coarse space: " << mirror->boxes.size() << " boxes, " << mirror->size
-              << " dofs, setup " << std::setprecision(3) << mirror->setup_time << " s, " << mirror->n_solves
-              << " solves, " << mirror->n_inner << " inner iterations" << std::endl;
+      if constexpr (dn == 0)
+        if (mirror)
+          pcout << "      coarse space: " << mirror->boxes.size() << " boxes, " << mirror->size
+                << " dofs, setup " << std::setprecision(3) << mirror->setup_time << " s, " << mirror->n_solves
+                << " solves, " << mirror->n_inner << " inner iterations" << std::endl;
       if (brdf_K > 0)
         brdf_balance();
       if (rank == 0)
@@ -7969,6 +8897,11 @@ namespace PhaseSpaceRTE
       prm.nu_lo        = std::stod(nu.substr(0, c));
       prm.nu_hi        = std::stod(nu.substr(c + 1));
     }
+    prm.nu_beta   = arg["nu_beta"];
+    prm.nu_breaks = arg["nu_breaks"];
+    prm.ec_dir    = arg["ec_dir"];
+    prm.ec_meta   = arg["ec_meta"];
+    prm.nu_tol    = std::stod(arg["nu_tol"]);
     prm.hp         = arg["hp"] == "1";
     prm.degrees    = arg["degrees"];
     prm.px_max     = arg["px_max"].empty() ? std::max(2u, prm.px) : std::stoi(arg["px_max"]);
@@ -8131,6 +9064,17 @@ namespace PhaseSpaceRTE
       }
     };
     const std::string cs = prm.test_case;
+    // the pieces of the frequency axis (the verification of the frequency
+    // dependent coefficients): the bounds, the extinction and the source of
+    // every piece, and the frequency boxes to verify
+    struct NuPiece
+    {
+      double lo = 0.0, hi = 0.0;
+      std::function<double(const Point<dx> &, double, double, unsigned int)> extinction;
+      std::function<double(const Point<dx> &, double, double, unsigned int)> source;
+    };
+    std::vector<NuPiece>    nu_pieces;
+    std::vector<unsigned int> nu_check;
     if (prm.mode != "solve" || cs == "searchlight" || cs == "slab" || cs == "source")
       parse_walls(prm.walls);
     else if (cs == "ec-slab")
@@ -8163,33 +9107,223 @@ namespace PhaseSpaceRTE
           return (1 - t) * f[i * nmu + k] + t * f[i * nmu + k + 1];
         }
       };
-      auto          tab = std::make_shared<EcTable>();
-      std::ifstream in(arg["ec"]);
-      AssertThrow(in, ExcMessage("case=ec-slab needs ec=<table file>"));
-      in >> tab->nx >> tab->nmu;
-      std::vector<double> xs(tab->nx);
-      for (auto &v : xs)
-        in >> v;
-      tab->mu.resize(tab->nmu);
-      for (auto &v : tab->mu)
-        in >> v;
-      tab->beta.resize(size_t(tab->nx) * tab->nmu);
-      tab->q.resize(size_t(tab->nx) * tab->nmu);
-      for (auto &v : tab->beta)
-        in >> v;
-      for (auto &v : tab->q)
-        in >> v;
-      AssertThrow(in, ExcMessage("case=ec-slab: incomplete table " + arg["ec"]));
-      optics.extinction = [tab](const Point<dx> &x, double, const double mu, unsigned int) {
-        return tab->eval(tab->beta, x[0], mu);
+      // the reader of a table
+      const auto read_table = [](const std::string &file) {
+        auto          tab = std::make_shared<EcTable>();
+        std::ifstream in(file);
+        AssertThrow(in, ExcMessage("case=ec-slab: cannot read the table " + file));
+        in >> tab->nx >> tab->nmu;
+        std::vector<double> xs(tab->nx);
+        for (auto &v : xs)
+          in >> v;
+        tab->mu.resize(tab->nmu);
+        for (auto &v : tab->mu)
+          in >> v;
+        tab->beta.resize(size_t(tab->nx) * tab->nmu);
+        tab->q.resize(size_t(tab->nx) * tab->nmu);
+        for (auto &v : tab->beta)
+          in >> v;
+        for (auto &v : tab->q)
+          in >> v;
+        AssertThrow(in, ExcMessage("case=ec-slab: incomplete table " + file));
+        return tab;
       };
-      optics.source = [tab](const Point<dx> &x, double, const double mu, unsigned int) {
-        return tab->eval(tab->q, x[0], mu);
+      // the reader of a list of numbers of the meta file (the frequencies XW
+      // and the scales of the tables)
+      const auto read_meta = [](const std::string &file, const std::string &key, std::vector<double> &v) {
+        std::ifstream in(file);
+        AssertThrow(in, ExcMessage("case=ec-slab: cannot read the meta file " + file));
+        const std::string all((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        const std::string k("\"" + key + "\"");
+        const size_t      p = all.find(k);
+        AssertThrow(p != std::string::npos, ExcMessage("case=ec-slab: the meta file has no key " + key));
+        const size_t b = all.find('[', p);
+        const size_t e = all.find(']', b);
+        AssertThrow(b != std::string::npos && e != std::string::npos,
+                    ExcMessage("case=ec-slab: the key " + key + " is not an array"));
+        std::stringstream ss(all.substr(b + 1, e - b - 1));
+        std::string       item;
+        v.clear();
+        while (std::getline(ss, item, ','))
+        {
+          const size_t b0 = item.find_first_not_of(" \t\n\r");
+          if (b0 == std::string::npos)
+            continue;
+          v.push_back(std::stod(item.substr(b0)));
+        }
       };
+      // the multi-frequency mode: one table per frequency box (the tables of
+      // the directory), the frequencies XW of the meta file are the centres
+      // of the boxes (the edges of the boxes are the geometric midpoints of
+      // the neighbouring frequencies)
+      {
+        std::ifstream test_meta(prm.ec_meta);
+        if (arg["ec"].empty() && test_meta)
+        {
+          std::vector<double> XW, scale;
+          read_meta(prm.ec_meta, "XW", XW);
+          read_meta(prm.ec_meta, "scale", scale);
+          AssertThrow(XW.size() >= 2, ExcMessage("case=ec-slab: the meta file needs at least two frequencies"));
+          const unsigned int nfreq = XW.size();
+          const double       r     = XW[1] / XW[0];
+          // the frequency axis: the boxes are log-uniform, their centres are
+          // the frequencies XW (the edges are the geometric midpoints)
+          prm.nnu   = nfreq;
+          prm.nu_lo = XW[0] / std::sqrt(r);
+          prm.nu_hi = XW[nfreq - 1] * std::sqrt(r);
+          // the kinks of the coefficients: the edges of the boxes
+          for (unsigned int k = 0; k + 1 < nfreq; ++k)
+            optics.nu_breaks.push_back(std::sqrt(XW[k] * XW[k + 1]));
+          // the tables of the directory
+          std::vector<std::shared_ptr<EcTable>> tabs(nfreq);
+          for (unsigned int k = 0; k < nfreq; ++k)
+          {
+            char name[32];
+            std::snprintf(name, sizeof(name), "w%02u.txt", k);
+            tabs[k] = read_table(prm.ec_dir + "/" + name);
+          }
+          // the table of a frequency: the interval of the kinks that
+          // contains it
+          const std::vector<double> nbreaks = optics.nu_breaks;
+          const auto table_of = [nbreaks](const double nu) {
+            // the number of the kinks below nu: the table of the frequency
+            // box that contains nu (the last box has no kink above it)
+            size_t k = 0;
+            while (k < nbreaks.size() && nu > nbreaks[k])
+              ++k;
+            return k;
+          };
+          optics.extinction_nu = [tabs, table_of](const Point<dx> &x, double, const double mu, const double nu,
+                                                   unsigned int) {
+            const EcTable &t = *tabs[table_of(nu)];
+            return t.eval(t.beta, x[0], mu);
+          };
+          optics.source_nu = [tabs, table_of](const Point<dx> &x, double, const double mu, const double nu,
+                                              unsigned int) {
+            const EcTable &t = *tabs[table_of(nu)];
+            return t.eval(t.q, x[0], mu);
+          };
+          optics.inflow         = [](const Point<dx> &, double, double, int) { return 0.0; };
+          optics.ec_diagnostics = true;
+          optics.ec_bins        = tabs[0]->nx;
+          optics.mu_breaks      = tabs[0]->mu;
+          // the pieces (the boxes) for the verification against the
+          // two-factor phase space (the first and the last box)
+          {
+            const double w = (std::log(prm.nu_hi) - std::log(prm.nu_lo)) / nfreq;
+            for (unsigned int k = 0; k < nfreq; ++k)
+            {
+              NuPiece    pc;
+              pc.lo        = std::exp(std::log(prm.nu_lo) + k * w);
+              pc.hi        = std::exp(std::log(prm.nu_lo) + (k + 1) * w);
+              const auto tt = tabs[k];
+              pc.extinction = [tt](const Point<dx> &x, double, const double mu, unsigned int) {
+                return tt->eval(tt->beta, x[0], mu);
+              };
+              pc.source = [tt](const Point<dx> &x, double, const double mu, unsigned int) {
+                return tt->eval(tt->q, x[0], mu);
+              };
+              nu_pieces.push_back(pc);
+            }
+            nu_check.push_back(0);
+            nu_check.push_back(nfreq - 1);
+          }
+        }
+        else
+        {
+          AssertThrow(!arg["ec"].empty(), ExcMessage("case=ec-slab needs ec=<table file>"));
+          std::ifstream test_table(arg["ec"]);
+          AssertThrow(test_table, ExcMessage("case=ec-slab: cannot read the table " + arg["ec"]));
+          auto tab = read_table(arg["ec"]);
+          optics.extinction = [tab](const Point<dx> &x, double, const double mu, unsigned int) {
+            return tab->eval(tab->beta, x[0], mu);
+          };
+          optics.source = [tab](const Point<dx> &x, double, const double mu, unsigned int) {
+            return tab->eval(tab->q, x[0], mu);
+          };
+          optics.inflow         = [](const Point<dx> &, double, double, int) { return 0.0; };
+          optics.ec_diagnostics = true;
+          optics.ec_bins        = tab->nx;
+          optics.mu_breaks      = tab->mu;
+        }
+      }
+    }
+    else if (cs == "nu-slab")
+    {
+      // the synthetic test of the frequency axis: the extinction depends on
+      // the frequency (the values of nu_beta, one per piece of the frequency
+      // axis), the source is uniform. The pieces are the frequency boxes, or
+      // the intervals between the kinks of nu_breaks. The solver compares
+      // the net loss of every frequency box with the two-factor phase space
+      // (the same coefficients).
+      AssertThrow(dx == 2, ExcMessage("case=nu-slab needs dim=2"));
+      AssertThrow(prm.estimator == "jump" && !prm.hp, ExcMessage("case=nu-slab: estimator=jump, hp=0"));
+      parse_walls(prm.walls.empty() ? "0:s0.8,1:s0.8,2:s1,3:s1" : prm.walls);
+      // the upper bounds of the pieces: the kinks (nu_breaks) or the edges of
+      // the frequency boxes
+      std::vector<double> bounds;
+      if (!prm.nu_breaks.empty())
+      {
+        std::stringstream bs(prm.nu_breaks);
+        std::string       item;
+        while (std::getline(bs, item, ':'))
+          if (!item.empty())
+            bounds.push_back(std::stod(item));
+        std::sort(bounds.begin(), bounds.end());
+        // the pieces are the intervals between the kinks: the last one ends
+        // at the upper bound of the frequency axis
+        bounds.push_back(prm.nu_hi);
+      }
+      else
+      {
+        const double w = (std::log(prm.nu_hi) - std::log(prm.nu_lo)) / prm.nnu;
+        for (unsigned int k = 0; k < prm.nnu; ++k)
+          bounds.push_back(std::exp(std::log(prm.nu_lo) + (k + 1) * w));
+      }
+      // the extinction of every piece
+      std::vector<double> betas;
+      {
+        std::stringstream bs(prm.nu_beta);
+        std::string       item;
+        while (std::getline(bs, item, ':'))
+          if (!item.empty())
+            betas.push_back(std::stod(item));
+      }
+      AssertThrow(betas.size() == bounds.size(),
+                  ExcMessage("case=nu-slab: nu_beta needs one value per piece of the frequency axis"));
+      // the kinks of the coefficients: the interior bounds of the pieces
+      for (size_t k = 0; k + 1 < bounds.size(); ++k)
+        optics.nu_breaks.push_back(bounds[k]);
+      // the pieces (their bounds and their extinction)
+      {
+        double lo = prm.nu_lo;
+        for (size_t k = 0; k < bounds.size(); ++k)
+        {
+          NuPiece pc;
+          pc.lo        = lo;
+          pc.hi        = bounds[k];
+          const double b = betas[k];
+          pc.extinction = [b](const Point<dx> &, double, double, unsigned int) { return b; };
+          pc.source     = [](const Point<dx> &, double, double, unsigned int) { return 1.0; };
+          nu_pieces.push_back(pc);
+          lo = bounds[k];
+        }
+      }
+      // every frequency box is verified
+      for (unsigned int k = 0; k < prm.nnu; ++k)
+        nu_check.push_back(k);
+      const std::vector<double> br = bounds;
+      const std::vector<double> bv = betas;
+      optics.extinction_nu = [br, bv](const Point<dx> &, double, double, const double nu, unsigned int) {
+        size_t k = 0;
+        while (k + 1 < br.size() && nu > br[k])
+          ++k;
+        return bv[k];
+      };
+      optics.source_nu     = [](const Point<dx> &, double, double, double, unsigned int) { return 1.0; };
       optics.inflow         = [](const Point<dx> &, double, double, int) { return 0.0; };
       optics.ec_diagnostics = true;
-      optics.ec_bins        = tab->nx;
-      optics.mu_breaks      = tab->mu;
+      optics.ec_bins        = 16;
     }
     else if (cs == "mirror-box")
     {
@@ -8619,7 +9753,6 @@ namespace PhaseSpaceRTE
       AssertThrow(prm.estimator == "jump", ExcMessage("dn=1: estimator=jump"));
       AssertThrow(!prm.hp, ExcMessage("dn=1: hp=0"));
       AssertThrow(prm.degrees == "uniform", ExcMessage("dn=1: degrees=uniform"));
-      AssertThrow(prm.coarse == "none", ExcMessage("dn=1: coarse=none"));
       AssertThrow(prm.nnu >= 1 && prm.pn <= 8, ExcMessage("dn=1: nnu >= 1 and pn <= 8"));
       AssertThrow(prm.nu_lo > 0.0 && prm.nu_hi > prm.nu_lo, ExcMessage("dn=1: 0 < nu_lo < nu_hi"));
       AssertThrow((dx + ds + dn) * prm.level <= 62 && (dx + ds + dn) * prm.max_level <= 62,
@@ -8629,6 +9762,47 @@ namespace PhaseSpaceRTE
     problem.run();
     if constexpr (dn >= 1)
     {
+      if (!nu_check.empty())
+      {
+        // the verification of the frequency dependent coefficients: the net
+        // loss of every frequency box against the two-factor phase space
+        // with the same coefficients (the pieces of the frequency axis are
+        // integrated one by one)
+        const double w = (std::log(prm.nu_hi) - std::log(prm.nu_lo)) / prm.nnu;
+        for (const unsigned int k : nu_check)
+        {
+          const double lo = std::exp(std::log(prm.nu_lo) + k * w);
+          const double hi = std::exp(std::log(prm.nu_lo) + (k + 1) * w);
+          double       expected = 0.0;
+          for (const auto &pc : nu_pieces)
+          {
+            if (pc.hi <= lo * (1.0 + 1e-12) || pc.lo >= hi * (1.0 - 1e-12))
+              continue;
+            Optics<dx> o = optics;
+            o.extinction_nu = nullptr;
+            o.source_nu     = nullptr;
+            o.extinction    = pc.extinction;
+            o.source        = pc.source;
+            Parameters p = prm;
+            p.dn  = 0;
+            p.vtk = false;
+            Problem<dx, ds, 0> r(data, o, p);
+            r.run();
+            expected += (pc.hi - pc.lo) * r.net_loss();
+          }
+          const double got = problem.nu_net_losses()[k];
+          const double rel = expected != 0.0 ? std::abs(got - expected) / std::abs(expected) : std::abs(got);
+          AssertThrow(rel <= prm.nu_tol,
+                      ExcMessage("the net loss of the frequency box " + std::to_string(k) +
+                                 " differs from the two-factor phase space: " + std::to_string(got) +
+                                 " against " + std::to_string(expected)));
+          if (Utilities::MPI::this_mpi_process(MPI_COMM_WORLD) == 0)
+            std::cout << "      the frequency box " << k << ": net loss " << std::setprecision(12) << got
+                      << " (the two-factor phase space: " << expected << ", the relative difference " << rel << ")"
+                      << std::endl;
+        }
+        return 0;
+      }
       // the two-factor reference: every frequency box must reproduce it (the
       // coefficients do not depend on the frequency yet)
       Parameters ref_prm    = prm;
@@ -8639,7 +9813,11 @@ namespace PhaseSpaceRTE
       // frequency axis together with the space and the angle): the comparison
       // with the two-factor phase space is then only made between the
       // frequency boxes
-      if (!problem.refined)
+      // the coefficients that depend on the frequency: the boxes then solve
+      // different problems and are not compared with the two-factor phase
+      // space
+      const bool nu_dep = optics.extinction_nu || optics.source_nu || optics.inflow_nu || optics.exact_nu;
+      if (!problem.refined && !nu_dep)
         for (unsigned int k = 0; k < prm.nnu; ++k)
         {
           const double r = problem.nu_rel(k);
@@ -8683,7 +9861,10 @@ int main(int argc, char **argv)
       {"estimator", "jump"}, {"qoi", ""},           {"dwr_adjoint", "local"}, {"hp_rule", "modal"},
       {"est_out", "0"},   {"ai_out", "0"},     {"vtk", "1"},       {"ai_cmd", ""},
       {"max_dofs", "0"},  {"ec", ""},           {"dn", "0"},          {"pn", "0"},
-      {"nnu", "1"},        {"nu", ""}};
+      {"nnu", "1"},        {"nu", ""},            {"nu_beta", ""},      {"nu_breaks", ""},
+      {"nu_tol", "1e-10"},
+      {"ec_dir", "hyperforest/runs/ec_slab/tables"},
+      {"ec_meta", "hyperforest/runs/ec_slab/meta.json"}};
     for (int i = 1; i < argc; ++i)
     {
       const std::string a   = argv[i];
@@ -8704,8 +9885,14 @@ int main(int argc, char **argv)
                                      " [dwr_adjoint=local|global] [hp_rule=modal|enrich|enrich-goal] [est_out=0|1] [ai_out=0|1] [vtk=1|0] [ai_cmd=<command>]"
                                      " [max_dofs=0] (no refinement that would exceed this many dofs)"
                                      " [ec=<file>] (case=ec-slab: emission / absorption table)"
+                                     " [ec_dir=<dir>] [ec_meta=<file>] (case=ec-slab: the tables of the"
+                                     " frequencies and their meta file: the multi-frequency mode)"
                                      " [dn=0|1] [pn=0] [nnu=1] [nu=<lo>:<hi>] (the frequency axis: the boxes"
-                                     " are log-uniform in nu)"));
+                                     " are log-uniform in nu)"
+                                     " [nu_beta=<v0>:<v1>:...] [nu_breaks=<b0>:<b1>:...] (case=nu-slab: the"
+                                     " extinction of the frequency axis and its kinks)"
+                                     " [nu_tol=1e-10] (the relative tolerance of the verification of the"
+                                     " frequency boxes: the net loss of the slab is a cancelling quantity)"));
       arg[a.substr(0, pos)] = a.substr(pos + 1);
     }
     const int dn = std::stoi(arg["dn"]);
