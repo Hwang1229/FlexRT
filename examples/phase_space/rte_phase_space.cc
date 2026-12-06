@@ -1632,6 +1632,10 @@ namespace PhaseSpaceRTE
     const double       hphi = AD.hi[0] - AD.lo[0], hmu = AD.hi[1] - AD.lo[1];
     // the targets may have higher degrees: the rule of the highest one
     const QIterated<1> qx1(QGauss<1>(coupling_nqx(efe(i))), 2), qa1(QGauss<1>(coupling_nqs(efe(i))), 2);
+    // the frequency axis has its own rule (as on the plain faces): the angular
+    // rule would refine the coupling points twelvefold without refining the
+    // target (the frequency factor does not move the direction)
+    const QGauss<1> qn(prm.pn + 1);
     std::array<int, D> axes;
     int                ntan = 0;
     unsigned int       nq   = 1;
@@ -1639,7 +1643,7 @@ namespace PhaseSpaceRTE
       if (d != nrm)
       {
         axes[ntan++] = d;
-        nq *= d < dx ? qx1.size() : qa1.size();
+        nq *= d < dx ? qx1.size() : (d < dx + ds ? qa1.size() : qn.size());
       }
     std::vector<Coupling> cps;
     for (unsigned int q = 0; q < nq; ++q)
@@ -1651,7 +1655,9 @@ namespace PhaseSpaceRTE
       for (int k = 0; k < ntan; ++k)
       {
         const int            d    = axes[k];
-        const Quadrature<1> &rule = d < dx ? qx1 : qa1;
+        const Quadrature<1> &rule = d < dx ? static_cast<const Quadrature<1> &>(qx1)
+                                   : (d < dx + ds ? static_cast<const Quadrature<1> &>(qa1)
+                                                 : static_cast<const Quadrature<1> &>(qn));
         const unsigned       m    = r % rule.size();
         r /= rule.size();
         xi[d] = rule.point(m)[0];
