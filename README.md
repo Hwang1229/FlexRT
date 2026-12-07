@@ -421,6 +421,22 @@ Full tables: [`hyperforest/runs/estimators/tables.md`](hyperforest/runs/estimato
 
 ### 6.9 Frequency axis (`dn=1`)
 
+```bash
+# the synthetic test: the extinction is piecewise constant in nu, every box must
+# reproduce the two-factor phase space with the same coefficients
+mpirun -np 2 build-release/rte_phase_space case=nu-slab dn=1 nnu=2 pn=0 nu=0.5:4 nu_beta=0.5:2.0 \
+        cycles=1 level=1 tol=1e-14 output=hyperforest/runs/nu_slab
+# all 48 frequencies of the ec-slab in one run (one table per frequency box)
+mpirun -np 16 build-release/rte_phase_space case=ec-slab dn=1 nnu=48 pn=0 coarse=mirror \
+        ec_dir=hyperforest/runs/ec_slab/tables ec_meta=hyperforest/runs/ec_slab/meta.json \
+        mesh=layers:64 level=1 px=1 ps=4 uniform=1 cycles=1 max_level=1 vtk=0 \
+        walls=0:s0.8,1:s0.8,2:s1,3:s1 output=hyperforest/runs/ec_slab/nu48
+# the same spectrum by 48 separate runs (driver, check against the stored runs, figures)
+python3 hyperforest/tools/ec_multifreq.py --config N64L1p4 --rw 0.8 --np 4 \
+        --solver build-release/rte_phase_space --out hyperforest/runs/ec_slab/out48 --verify
+python3 hyperforest/tools/plot_ec_multifreq.py --out-dir hyperforest/runs/ec_slab/out48 --rw 0.8
+```
+
 `dn=1` adds a frequency axis to the phase space: X × S × N with N = ν, so 2D space
 gives 5D and 3D space 6D. The axis is the axis of ln ν (`nu=<lo>:<hi>` gives
 log-uniform boxes, `nnu` of them per spatial tree) and the polynomial degree in
@@ -430,25 +446,32 @@ inflow data, so the boxes are independent transport problems: they are solved on
 after another, each with its own Krylov space, its own tolerance and its own
 mirror coarse space (`coarse=mirror` is built and released per box).
 
-With `dn=1` there is no scattering (hence no moment mesh and no scalar flux φ), no
-graded index or Fresnel interfaces, no diffuse or BRDF walls, `estimator=jump`,
-`hp=0`, `degrees=uniform`, and `D·level ≤ 62`.
-
-- `case=nu-slab` is the synthetic test: the extinction is piecewise constant in ν
-  (`nu_beta=<v0>:<v1>:...`, kinks `nu_breaks=`), and the net loss of every box is
-  compared with the two-factor phase space.
-- `case=ec-slab` with `ec_dir=<tables>` and `ec_meta=<meta.json>` runs all
-  frequencies in one run: 48 log-uniform boxes with the `XW` of `meta.json` as the
+- **What is disabled with `dn=1`.** No scattering (hence no moment mesh and no
+  scalar flux φ), no graded index or Fresnel interfaces, no diffuse or BRDF walls,
+  `estimator=jump`, `hp=0`, `degrees=uniform`, and `D·level ≤ 62`.
+- **Frequency-dependent coefficients.** `case=nu-slab` is the synthetic test: the
+  extinction is piecewise constant in ν (`nu_beta=<v0>:<v1>:...`, kinks
+  `nu_breaks=`), and the net loss of every box is compared with the two-factor
+  phase space.
+- **All frequencies in one run.** `case=ec-slab` with `ec_dir=<tables>` and
+  `ec_meta=<meta.json>`: 48 log-uniform boxes with the `XW` of `meta.json` as the
   box centres, one table per box.
-- Outputs: `ecloss-nu-<tag>.csv` (per box: net loss, wall outflow, F0, F1, ratio,
-  dofs; the `*_norm` columns are densities per unit ν) and
+- **Outputs per frequency box.** `ecloss-nu-<tag>.csv` (net loss, wall outflow, F0,
+  F1, ratio, dofs; the `*_norm` columns are densities per unit ν) and
   `ecloss-nuprof-<tag>.csv` (the profile per box).
+- **Production case** (`case=ec-slab` N64L1p4, 48 frequencies, 16 ranks): 12 288
+  trees, 393 216 elements, 39 321 600 dofs, one FGMRES iteration per box, about 10
+  minutes wall clock, 3.6 GB per rank. The per-box net losses agree with 48
+  separate single-frequency runs to 4.55e-11 relative, which is the print precision
+  of the reference.
+- **Cost of the axis.** With `pn=0` a leaf has the same number of dofs as without
+  the axis (the 48 frequencies are 48 independent blocks), so the axis costs the
+  extra dimension only; a single factor X × (S, N) would multiply the dofs of a
+  leaf by `ps + 1`. The boxes are solved one after another: the forest cannot be
+  partitioned along the frequency trees and deal.II's partitioner needs a non-empty
+  owned range on every rank.
 
-Production case (`case=ec-slab` N64L1p4, 48 frequencies, 16 ranks): 12 288 trees,
-393 216 elements, 39 321 600 dofs, one FGMRES iteration per box, about 10 minutes
-wall clock, 3.6 GB per rank. The per-box net losses agree with 48 separate
-single-frequency runs (`hyperforest/tools/ec_multifreq.py`) to 4.55e-11 relative,
-which is the print precision of the reference.
+![ec-slab spectrum over the 48 frequencies](hyperforest/runs/ec_slab/b_line_spectrum_N64L1p4_R0.80.png)
 
 ---
 
