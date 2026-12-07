@@ -1,0 +1,72 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>EUV-RadHydro 工作台</title>
+<link rel="stylesheet" href="/static/app.css">
+</head>
+<body>
+<header class="top">
+  <div class="brand">
+    <div class="logo">EUV</div>
+    <div>
+      <h1 id="app-name">EUV-RadHydro 工作台</h1>
+      <div class="sub" id="app-sub">正在连接…</div>
+    </div>
+  </div>
+  <div class="status">
+    <span class="pill" id="pill-remote">远端 —</span>
+    <span class="pill" id="pill-load">负载 —</span>
+    <span class="pill" id="pill-caps">能力 —</span>
+  </div>
+</header>
+
+<main>
+  <section id="left">
+    <div id="form"></div>
+    <div class="submit-bar">
+      <button id="btn-preview" class="ghost">重新预检</button>
+      <button id="btn-submit" class="primary">提交计算</button>
+      <div class="hint" id="submit-hint"></div>
+    </div>
+  </section>
+
+  <section id="right">
+    <div class="panel" id="preflight">
+      <h2>预检与预估 <span class="tag">提交前</span></h2>
+      <div id="pf-messages"></div>
+      <div id="pf-cards" class="cards"></div>
+      <div id="pf-plots" class="plots"></div>
+      <h3>将要执行的命令</h3>
+      <pre id="pf-command" class="cmd">—</pre>
+      <h3>实测参考（项目内日志，非预估）</h3>
+      <div id="pf-cost"></div>
+    </div>
+
+    <div class="panel" id="jobs">
+      <h2>任务队列</h2>
+      <div id="job-list"></div>
+    </div>
+
+    <div class="panel" id="jobdetail" hidden>
+      <h2>任务详情 <span class="tag" id="jd-status">—</span></h2>
+      <div id="jd-meta" class="meta"></div>
+      <div class="jd-actions">
+        <button id="btn-refresh" class="ghost">刷新结果</button>
+        <button id="btn-stop" class="danger">停止该任务</button>
+      </div>
+      <h3>日志</h3>
+      <pre id="jd-log" class="log">—</pre>
+      <h3>结果</h3>
+      <div id="jd-cards" class="cards"></div>
+      <div id="jd-plots" class="plots"></div>
+      <h3>输出文件</h3>
+      <div id="jd-files" class="files"></div>
+    </div>
+  </section>
+</main>
+
+<script src="/static/app.js"></script>
+</body>
+</html>

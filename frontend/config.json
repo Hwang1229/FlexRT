@@ -1,0 +1,18 @@
+{
+  "app_name": "EUV-RadHydro 工作台",
+  "subtitle": "LPP-EUV 主脉冲辐射–流体耦合 · 预脉冲只设定初始状态",
+  "host": "supertang",
+  "remote_repo": "~/Adaptive-rte-axisym",
+  "ssh_opts": ["-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=accept-new"],
+  "binaries": {
+    "coupled": "build-b/radhydro_transport",
+    "fld": "build-e/radhydro_fld",
+    "transport": "build-c/rte_coupling_driver"
+  },
+  "runs_dir": "runs",
+  "remote_jobs_dir": "runs/jobs",
+  "local_jobs_dir": "jobs",
+  "units_presets_local": "/Users/hang/Documents/Adaptive-rte/.claude/worktrees/axisym/coupling/units",
+  "default_units_preset": "sn_lpp",
+  "server": {"host": "127.0.0.1", "port": 8777}
+}
