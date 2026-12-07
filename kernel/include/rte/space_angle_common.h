@@ -23,6 +23,7 @@
 #include <algorithm>
 #include <cmath>
 #include <fstream>
+#include <functional>
 #include <iomanip>
 #include <limits>
 #include <ostream>
@@ -52,16 +53,19 @@ namespace SpaceAngle
   // (l + |m| even) are kept, since the moments of the others vanish for
   // the mu-symmetric solutions of 2D problems (even_only = true); in 3D all
   // (L+1)^2 harmonics are used. Index 0 is (l, m) = (0, 0).
+  // phi_even = true keeps only m >= 0 (cos(m phi)): the solutions of the
+  // axisymmetric geometry, which are symmetric under phi -> -phi and are
+  // computed on phi in [0, pi] (the moments of the sin terms vanish).
   class SphericalHarmonics
   {
   public:
-    explicit SphericalHarmonics(const unsigned int L, const bool even_only = true)
+    explicit SphericalHarmonics(const unsigned int L, const bool even_only = true, const bool phi_even = false)
       : L(L)
     {
       AssertThrow(L <= max_L, ExcMessage("phase function expansion limited to L <= 32"));
       for (unsigned int l = 0; l <= L; ++l)
         for (int m = -int(l); m <= int(l); ++m)
-          if (!even_only || (l + std::abs(m)) % 2 == 0)
+          if ((!even_only || (l + std::abs(m)) % 2 == 0) && (!phi_even || m >= 0))
           {
             degree.push_back(l);
             order.push_back(m);
@@ -528,6 +532,39 @@ namespace SpaceAngle
     static constexpr bool   mu_symmetric = (dim == 2);
     static constexpr double mu_min       = mu_symmetric ? 0.0 : -1.0;
 
+    // Axisymmetric geometry (dim == 2): the space is (r, z) = (x[0], x[1]) and
+    // every measure carries the weight r. The angular variables (phi, mu) are
+    // the angles of the direction relative to the local radial direction,
+    //   xi  = sqrt(1 - mu^2) cos(phi)  (radial)
+    //   eta = sqrt(1 - mu^2) sin(phi)  (azimuthal)
+    //   mu  = cos(theta)               (axial)
+    // with phi in [0, pi] (the mirror symmetry phi -> -phi of an axisymmetric
+    // configuration) and mu in [-1, 1]. The solver discretizes the r-weighted
+    // equation
+    //   r xi dI/dr + r mu dI/dz - eta dI/dphi + r kappa I = r q,
+    // which has no 1/r singularity: the flux through the axis r = 0 and the
+    // angular flux through phi = 0, pi (eta = 0) vanish, no boundary data are
+    // needed there. Implemented in examples/phase_space/rte_phase_space.cc
+    // (case=axisym-*); the other solvers ignore the flag.
+    bool axisym = false;
+    // the exact solution of an axisymmetric case (set by the driver)
+    std::function<double(const Point<dim> &, double, double)> exact_axisym;
+
+    // the in-plane components (xi, mu) of the direction (phi, mu)
+    static Tensor<1, dim> direction_axisym(const double phi, const double mu)
+    {
+      Tensor<1, dim> s;
+      s[0] = std::sqrt(std::max(0.0, 1.0 - mu * mu)) * std::cos(phi);
+      if (dim == 2)
+        s[1] = mu;
+      return s;
+    }
+    // the azimuthal component eta of the direction (phi, mu)
+    static double eta_axisym(const double phi, const double mu)
+    {
+      return std::sqrt(std::max(0.0, 1.0 - mu * mu)) * std::sin(phi);
+    }
+
     // phase function p(cos Theta) = sum_l phase_A[l] P_l(cos Theta)
     std::vector<double>                           phase_A = {1.0};
     std::shared_ptr<const SphericalHarmonics>     harmonics;
@@ -688,6 +725,8 @@ namespace SpaceAngle
 
     bool has_exact_solution() const
     {
+      if (axisym)
+        return static_cast<bool>(exact_axisym);
       return (test_case == Case::searchlight && sigma_s == 0.0 && q_source == 0.0) ||
              test_case == Case::slab || (test_case == Case::source && sigma_s == 0.0);
     }
@@ -697,6 +736,8 @@ namespace SpaceAngle
     // (Case::source: the uncollided intensity)
     double exact_intensity(const Point<dim> &x, const double phi, const double mu) const
     {
+      if (axisym)
+        return exact_axisym ? exact_axisym(x, phi, mu) : 0.0;
       if (test_case == Case::source)
         return source_intensity(x, phi, mu);
       const Tensor<1, dim> s = direction(phi, mu);
@@ -721,7 +762,7 @@ namespace SpaceAngle
       if (test_case == Case::source)
         return source_scalar_flux(x);
       if (test_case == Case::slab)
-        return slab_reference->scalar_flux(x[0]);
+        return slab_reference->scalar_flux(axisym ? x[1] : x[0]);
       if (dim == 3)
       {
         static const QGauss<1> g(3);

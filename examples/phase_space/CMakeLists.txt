@@ -3,6 +3,18 @@
 add_executable(rte_phase_space rte_phase_space.cc)
 target_link_libraries(rte_phase_space hyperforest rte_kernel)
 deal_ii_setup_target(rte_phase_space)
+# the coupling with the fluid solver (radhydro): coupling/include holds the
+# contract header of the exchange (coupling/exchange.h), which the material
+# grid of the transport solver (kernel/include/rte/rte_material_grid.h) uses
+target_include_directories(rte_phase_space PRIVATE ${PROJECT_SOURCE_DIR}/coupling/include)
+
+# the coupling driver: the transport solver of the coupling layer, called
+# in-process once per fluid step (rte_coupling_driver.cc includes
+# rte_phase_space.cc with its main() renamed)
+add_executable(rte_coupling_driver rte_coupling_driver.cc)
+target_link_libraries(rte_coupling_driver hyperforest rte_kernel)
+deal_ii_setup_target(rte_coupling_driver)
+target_include_directories(rte_coupling_driver PRIVATE ${PROJECT_SOURCE_DIR}/coupling/include)
 
 # gmsh meshes of the repository
 set(RTE_MESH_DIR ${PROJECT_SOURCE_DIR}/runs/quad_meshes)

@@ -20,3 +20,8 @@ add_subdirectory(src)
 add_subdirectory(kernel)
 # examples: the programs
 add_subdirectory(examples)
+# radhydro: compressible fluid solver on hyperforest (header-only + driver)
+add_subdirectory(radhydro)
+# coupling: the exchange contract, the tree mapping and the coupled driver
+add_subdirectory(coupling)
+add_subdirectory(coupling/driver)

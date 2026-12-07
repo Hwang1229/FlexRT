@@ -1,0 +1,34 @@
+# derived by radhydro_transport from coupling/units/sn_lpp.cfg
+# every value below is a function of the four base units only
+preset = sn_lpp
+L0_cm = 0.01
+t0_s = 1.0000000000000001e-09
+rho0_gcm3 = 1
+T0_eV = 1
+v0_cm_s = 10000000
+u0_erg_cm3 = 100000000000000
+e0_erg_g = 100000000000000
+E0_erg = 100000000
+P0_fluid_erg_s = 1e+17
+stefan_code_c1 = 3.4300423163198495e-13
+c_code = 2997.9245799999999
+K_per_eV = 11604.518121745585
+a_rad_erg_cm3_K4 = 7.5657332500339283e-15
+sigma_SB_erg_cm2_s_K4 = 5.6703744189999998e-05
+c_light_cm_s = 29979245800
+R_gas_erg_mol_K = 83144626.181532398
+erg_per_J = 10000000
+stefan_code = 1.0283008170535411e-09
+plasma_e2_code = 2.3070775500000003e-25
+plasma_m_e_code = 9.1093837014999994e-22
+plasma_m_atom_code = 1.6605390665999998e-18
+plasma_k_B_code = 1.6021766340000001e-20
+plasma_hbar_code = 1.054571817e-26
+plasma_um_code = 0.01
+intensity_Wcm2_to_code_factor = 1e-14
+# run specific material conversions (not part of the preset)
+stefan_code = 1.0283008170535411e-09
+c_code = 2997.9245799999999
+kappa0_code = 0.050000000000000003
+sigma0_code = 0
+gas_constant_code = 0.00089406002305980159

@@ -80,6 +80,8 @@
 #include <deal.II/lac/vector.h>
 #include <deal.II/lac/vector_memory.h>
 
+#include <rte/rte_material_grid.h>
+#include <rte/rte_material_table.h>
 #include <rte/space_angle_common.h>
 
 #include "phase_space3.h"
@@ -115,6 +117,12 @@ namespace PhaseSpaceRTE
     std::string  test_case = "searchlight";
     std::string  phase     = "iso";
     std::string  mesh      = "square";
+    // The box of mesh=square, [box_lo, box_hi]. The default is the unit
+    // box, which is built with GridGenerator::hyper_cube exactly as before
+    // (bitwise the same triangulation); a different box is built with
+    // hyper_rectangle. Only the first dx entries are used.
+    std::array<double, 3> box_lo{{0.0, 0.0, 0.0}};
+    std::array<double, 3> box_hi{{1.0, 1.0, 1.0}};
     double       sigma     = 0.0;
     unsigned int cycles    = 6;
     unsigned int level     = 2;   // initial uniform level of the trees
@@ -369,6 +377,46 @@ namespace PhaseSpaceRTE
       return ec_net_loss;
     }
 
+    // ---- the coupling to the fluid solver (radhydro) ----
+    // The transport problem of the coupling: one steady (quasi-static)
+    // solve per fluid step on the material grid of the fluid solver
+    // (rte_material_grid.h). The mesh and the operators are built once by
+    // coupling_setup(); every fluid step is set_material_grid() +
+    // solve_transport() + radiation_cells() / escape_power().
+    // set_material_field() must come first (the coefficients of the
+    // material grid are read through the shared field).
+    void set_material_field(std::shared_ptr<rte_coupling::MaterialField> field);
+    void coupling_setup();
+    // fluid -> transport: one record per coupling cell; throws if a leaf of
+    // the transport mesh is not contained in one coupling cell
+    void set_material_grid(const coupling::Grid &                     grid,
+                           const std::vector<coupling::MaterialCell> &cells);
+    // the coefficients of the leaves after a change of the material field
+    // (a new group, a new time step of the Fleck-Cummings factor): the
+    // scattering coefficient of every leaf and whether there is scattering
+    void refresh_material_coefficients();
+    // the solution of the previous solve is not an initial guess of the next
+    // one (every group of the coupling, and every solve with a Fleck-Cummings
+    // factor, is a problem of its own: the operator of the previous solve is
+    // not the operator of this one)
+    void reset_solution();
+    // assemble + solve on the current material grid; returns the number of
+    // GMRES iterations
+    unsigned int solve_transport();
+    // transport -> fluid: one record per coupling cell (flat index order)
+    void radiation_cells(std::vector<coupling::RadiationCell> &out) const;
+    // the escaping power through every boundary id (2 dx values; without
+    // the factor 2 pi) and its histogram over the (phi, mu) bins
+    void escape_power(std::vector<double> &per_boundary,
+                      std::vector<double> &hist,
+                      const int            nphi,
+                      const int            nmu) const;
+    // the maximal nodal error of the intensity against a reference
+    // I(x, phi, mu) (the nodes of the space-angle basis); the optional mask
+    // selects the nodes that are taken into account
+    double max_nodal_error(const std::function<double(const Point<dx> &, double, double)> &ref,
+                           const std::function<bool(const Point<dx> &, double, double)> &mask = {}) const;
+
     // operators for GMRES
     void vmult(VectorType &dst, const VectorType &src) const;        // (A - S) src
     void sweep(VectorType &dst, const VectorType &src) const;        // ~ A^{-1}
@@ -472,6 +520,39 @@ namespace PhaseSpaceRTE
       if (optics.inflow_nu)
         return optics.inflow_nu(x, phi, mu, nu, bid);
       return inflow_value(x, phi, mu, bid);
+    }
+
+    // ---- the axisymmetric geometry (ProblemData::axisym) ----
+    // the in-plane components (xi, mu) of the direction (phi, mu), or the
+    // Cartesian direction
+    Tensor<1, dx> direction(const double phi, const double mu) const
+    {
+      return data.axisym ? ProblemData<dx>::direction_axisym(phi, mu) : ProblemData<dx>::direction(phi, mu);
+    }
+    // the weight r of the volume and face measures
+    double rad(const Point<dx> &x) const
+    {
+      return data.axisym ? x[0] : 1.0;
+    }
+    // the factor of the integrals over the computed directions: 2 for the
+    // mu-symmetric 2D problems, and for the axisymmetric geometry (the
+    // mirror symmetry phi -> -phi)
+    double moment_factor() const
+    {
+      return (data.axisym || ProblemData<dx>::mu_symmetric) ? 2.0 : 1.0;
+    }
+    // (dphi/ds, dmu/ds): the graded index, or the axisymmetric geometry,
+    // where the r-weighted equation carries -eta dI/dphi
+    void angular_velocity_at(const Tensor<1, dx> &gl, const double phi, const double mu, double &vphi,
+                             double &vmu) const
+    {
+      if (data.axisym)
+        {
+          vphi = -ProblemData<dx>::eta_axisym(phi, mu);
+          vmu  = 0.0;
+          return;
+        }
+      angular_velocity(gl, phi, mu, vphi, vmu);
     }
 
     void make_coarse_mesh(Triangulation<dx> &tria) const;
@@ -681,6 +762,11 @@ namespace PhaseSpaceRTE
     std::vector<double>                       scatter_coef;
     std::vector<double>                       scatter_w; // sigma_s A_l/(2l+1) (+ kappa_reemit for l = 0)
     bool                                      any_scattering = false;
+    // the coupling (rte_material_grid.h): the material field and, per local
+    // element, its scattering coefficient and its coupling cell
+    std::shared_ptr<rte_coupling::MaterialField> mat_field;
+    std::vector<double>                          leaf_sigma; // sigma_s of every local element
+    std::vector<std::size_t>                     leaf_cell;  // its coupling cell (flat index)
     unsigned int                              n_mom;
 
     // diffuse walls: outgoing flux q(x) = \int_{s.n > 0} (s.n) I ds on the
@@ -1006,11 +1092,18 @@ namespace PhaseSpaceRTE
           nu_lo[0] = std::log(prm.nu_lo);
           nu_hi[0] = std::log(prm.nu_hi);
         }
-      return std::make_unique<PhaseSpaceT<dx, ds, dn>>(
-        coarse_space, std::array<int, 2>{4, dx == 3 ? 2 : 1},
-        std::array<double, 2>{-numbers::PI, ProblemData<dx>::mu_min},
-        std::array<double, 2>{numbers::PI, 1.0}, std::array<bool, 2>{true, false}, n_nu, nu_lo, nu_hi, true,
-        true);
+      // the angular root box: phi in [-pi, pi] (periodic) and mu in [mu_min, 1]
+      // in Cartesian geometry; phi in [0, pi] and mu in [-1, 1], neither
+      // periodic, in the axisymmetric geometry
+      const std::array<int, 2>    n_ang = data.axisym ? std::array<int, 2>{2, 2} :
+                                                     std::array<int, 2>{4, dx == 3 ? 2 : 1};
+      const std::array<double, 2> a_lo =
+        data.axisym ? std::array<double, 2>{0.0, -1.0} :
+                      std::array<double, 2>{-numbers::PI, ProblemData<dx>::mu_min};
+      const std::array<double, 2> a_hi  = {numbers::PI, 1.0};
+      const std::array<bool, 2>   a_per = {!data.axisym, false};
+      return std::make_unique<PhaseSpaceT<dx, ds, dn>>(coarse_space, n_ang, a_lo, a_hi, a_per, n_nu, nu_lo, nu_hi,
+                                                       true, true);
     }())
     , ps(*ps_ptr)
     , timer(comm, pcout, TimerOutput::never, TimerOutput::wall_times)
@@ -1054,6 +1147,9 @@ namespace PhaseSpaceRTE
       scatter_w.push_back(data.sigma_s * scatter_coef[k] + (k == 0 ? optics.kappa_reemit : 0.0));
       any_scattering = any_scattering || scatter_w[k] != 0.0;
     }
+    // the scattering coefficient of every element: the constant
+    // data.sigma_s until a material grid is set (the coupling)
+    leaf_sigma.assign(forest->n_local(), data.sigma_s);
   }
 
 
@@ -1136,7 +1232,23 @@ namespace PhaseSpaceRTE
   void Problem<dx, ds, dn>::make_coarse_mesh(Triangulation<dx> &tria) const
   {
     if (prm.mesh == "square")
-      GridGenerator::hyper_cube(tria, 0.0, 1.0);
+    {
+      bool unit = true;
+      for (int d = 0; d < dx; ++d)
+        unit = unit && prm.box_lo[std::size_t(d)] == 0.0 && prm.box_hi[std::size_t(d)] == 1.0;
+      if (unit)
+        GridGenerator::hyper_cube(tria, 0.0, 1.0); // the default, bitwise unchanged
+      else
+        {
+          Point<dx> lo, hi;
+          for (int d = 0; d < dx; ++d)
+            {
+              lo[d] = prm.box_lo[std::size_t(d)];
+              hi[d] = prm.box_hi[std::size_t(d)];
+            }
+          GridGenerator::hyper_rectangle(tria, lo, hi);
+        }
+    }
     else if (prm.mesh.rfind("layers:", 0) == 0)
     {
       // N layers in x (one tree each), material id = layer index
@@ -1168,6 +1280,22 @@ namespace PhaseSpaceRTE
       }
       GridGenerator::flatten_triangulation(mesh, tria);
     }
+    // the bounding box: 2d = {x_d = lo_d}, 2d + 1 = {x_d = hi_d}, 2dx elsewhere
+    Point<dx> lo, hi;
+    {
+      bool first = true;
+      for (const auto &cell : tria.active_cell_iterators())
+        for (unsigned int v = 0; v < cell->n_vertices(); ++v)
+          {
+            const Point<dx> &pv = cell->vertex(v);
+            for (unsigned int d = 0; d < dx; ++d)
+              {
+                lo[d] = first ? pv[d] : std::min(lo[d], pv[d]);
+                hi[d] = first ? pv[d] : std::max(hi[d], pv[d]);
+              }
+            first = false;
+          }
+    }
     for (const auto &cell : tria.active_cell_iterators())
       for (const unsigned int f : cell->face_indices())
         if (cell->at_boundary(f))
@@ -1175,9 +1303,9 @@ namespace PhaseSpaceRTE
           const Point<dx>    c  = cell->face(f)->center();
           types::boundary_id id = 2 * dx;
           for (unsigned int d = 0; d < dx && id == 2 * dx; ++d)
-            if (std::abs(c[d]) < 1e-10)
+            if (std::abs(c[d] - lo[d]) < 1e-10 * (hi[d] - lo[d]))
               id = 2 * d;
-            else if (std::abs(c[d] - 1) < 1e-10)
+            else if (std::abs(c[d] - hi[d]) < 1e-10 * (hi[d] - lo[d]))
               id = 2 * d + 1;
           cell->face(f)->set_boundary_id(id);
         }
@@ -1189,6 +1317,11 @@ namespace PhaseSpaceRTE
   {
     TimerOutput::Scope t(timer, "setup");
     forest->build_ghost_layer();
+    // the per-element coefficients of the coupling follow the mesh: the
+    // constant data.sigma_s until a material grid is set (set_material_grid
+    // must come after the last setup(), the coupling does not refine)
+    leaf_sigma.assign(forest->n_local(), data.sigma_s);
+    leaf_cell.assign(forest->n_local(), 0);
     for (const uint8_t c : dcode)
       ensure_fe(c);
     mpx_all = mps_all = 0;
@@ -1409,7 +1542,7 @@ namespace PhaseSpaceRTE
         {
           phis[k] = lo[0] + hphi * quad.point(k)[0];
           mus[k]  = lo[1] + hmu * quad.point(k)[1];
-          s[k]    = ProblemData<dx>::direction(phis[k], mus[k]);
+          s[k]    = direction(phis[k], mus[k]);
           w[k]    = quad.weight(k) * hphi * hmu;
           const double xi[2] = {quad.point(k)[0], quad.point(k)[1]};
           A.S->values(xi, &psi[k * nS]);
@@ -1457,7 +1590,7 @@ namespace PhaseSpaceRTE
             const double mu  = std::cos(th);
             A.phi.push_back(phi);
             A.mu.push_back(mu);
-            A.s.push_back(ProblemData<dx>::direction(phi, mu));
+            A.s.push_back(direction(phi, mu));
             A.w.push_back(g3.weight(a) * hphi * g3.weight(b) * (th_hi - th_lo) * std::sin(th));
             const double xi[2] = {(phi - lo[0]) / hphi, (mu - lo[1]) / hmu};
             A.psi.resize(A.psi.size() + nS);
@@ -1782,7 +1915,7 @@ namespace PhaseSpaceRTE
         Tensor<2, dx> J;
         map(g, xi, x, J);
         mX->values(xi, v.data());
-        const double JxW = determinant(J) * q.weight(k);
+        const double JxW = determinant(J) * q.weight(k) * rad(x);
         for (unsigned int i = 0; i < nX; ++i)
           for (unsigned int j = 0; j < nX; ++j)
             mmass[(l * nX + i) * nX + j] += JxW * v[i] * v[j];
@@ -1945,7 +2078,7 @@ namespace PhaseSpaceRTE
         N[a] = sign * cof[a][nrm];
       const double phi = AD.lo[0] + hphi * xi[dx];
       const double mu  = AD.lo[1] + hmu * xi[dx + 1];
-      const double sn  = ProblemData<dx>::direction(phi, mu) * N;
+      const double sn  = direction(phi, mu) * N;
       if (sn >= 0)
         return;
       Tensor<1, 3> nn;
@@ -2156,7 +2289,7 @@ namespace PhaseSpaceRTE
       for (unsigned int a = 0; a < AD.w.size(); ++a)
       {
         const double *psi = &AD.psi[a * nS];
-        if (!optics.graded)
+        if (!optics.graded && !data.axisym)
         {
           if (!segs.empty())
           {
@@ -2176,7 +2309,7 @@ namespace PhaseSpaceRTE
                 const double bq = extinction_value(xq[q], AD.phi[a], AD.mu[a], sg.nu_mid, mat);
                 for (unsigned int ix = 0; ix < nX; ++ix)
                 {
-                  const double vi = qx_val[q][ix] * JxW[q];
+                  const double vi = qx_val[q][ix] * JxW[q] * rad(xq[q]);
                   for (unsigned int jx = 0; jx < nX; ++jx)
                     G[ix * nX + jx] += vi * (AD.s[a] * grad[q][jx] + bq * qx_val[q][jx]);
                 }
@@ -2201,7 +2334,7 @@ namespace PhaseSpaceRTE
               const double bq = optics.extinction ? optics.extinction(xq[q], AD.phi[a], AD.mu[a], mat) : beta;
               for (unsigned int ix = 0; ix < nX; ++ix)
               {
-                const double vi = qx_val[q][ix] * JxW[q];
+                const double vi = qx_val[q][ix] * JxW[q] * rad(xq[q]);
                 for (unsigned int jx = 0; jx < nX; ++jx)
                   G[ix * nX + jx] += vi * (AD.s[a] * grad[q][jx] + bq * qx_val[q][jx]);
               }
@@ -2224,10 +2357,15 @@ namespace PhaseSpaceRTE
           const double *dpsi = &AD.dpsi[a * nS * 2];
           for (unsigned int q = 0; q < qvol.size(); ++q)
           {
-            const Tensor<1, dx> gl = optics.grad_ln_n(xq[q], mat);
-            double              vphi, vmu;
-            angular_velocity(gl, AD.phi[a], AD.mu[a], vphi, vmu);
-            const double react = beta - 2.0 * (gl * AD.s[a]);
+            Tensor<1, dx> gl;
+            if (!data.axisym)
+              gl = optics.grad_ln_n(xq[q], mat);
+            double vphi, vmu;
+            angular_velocity_at(gl, AD.phi[a], AD.mu[a], vphi, vmu);
+            double react = beta - 2.0 * (gl * AD.s[a]);
+            // axisymmetric: the extinction of the material grid (the coupling)
+            if (data.axisym && optics.extinction)
+              react = optics.extinction(xq[q], AD.phi[a], AD.mu[a], mat);
             double       ang_d[64];
             for (unsigned int js = 0; js < nS; ++js)
               ang_d[js] = vphi * dpsi[js * 2] + vmu * dpsi[js * 2 + 1];
@@ -2235,12 +2373,15 @@ namespace PhaseSpaceRTE
               for (unsigned int is = 0; is < nS; ++is)
               {
                 const double vi = qx_val[q][ix] * psi[is] * JxW[q] * AD.w[a];
+                // the spatial and absorption terms carry the weight r, the
+                // angular term -eta dI/dphi of the r-weighted equation does not
+                const double vr = vi * rad(xq[q]);
                 double *     Ar = &A[(ix * nS + is) * n];
                 for (unsigned int jx = 0; jx < nX; ++jx)
                 {
                   const double sp = AD.s[a] * grad[q][jx] + react * qx_val[q][jx];
                   for (unsigned int js = 0; js < nS; ++js)
-                    Ar[jx * nS + js] += vi * (sp * psi[js] + qx_val[q][jx] * ang_d[js]);
+                    Ar[jx * nS + js] += vr * sp * psi[js] + vi * qx_val[q][jx] * ang_d[js];
                 }
               }
           }
@@ -2267,7 +2408,7 @@ namespace PhaseSpaceRTE
                   for (unsigned int is = 0; is < nS; ++is)
                     for (unsigned int in = 0; in < nN; ++in)
                       b[E.dof(ix, is, in)] +=
-                        JxW[q] * AD.w[a] * src * qx_val[q][ix] * psi[is] * mu_sg * row[in];
+                        rad(xq[q]) * JxW[q] * AD.w[a] * src * qx_val[q][ix] * psi[is] * mu_sg * row[in];
             }
           }
         }
@@ -2286,7 +2427,7 @@ namespace PhaseSpaceRTE
                 for (unsigned int is = 0; is < nS; ++is)
                   for (unsigned int in = 0; in < nN; ++in)
                     b[E.dof(ix, is, in)] +=
-                      JxW[q] * AD.w[a] * src * qx_val[q][ix] * psi[is] * dnu * nu_row[in];
+                      rad(xq[q]) * JxW[q] * AD.w[a] * src * qx_val[q][ix] * psi[is] * dnu * nu_row[in];
           }
         }
       }
@@ -2440,10 +2581,10 @@ namespace PhaseSpaceRTE
               N[a] = sign * cof[a][nrm];
             const double phi = AD.lo[0] + (AD.hi[0] - AD.lo[0]) * xi[dx];
             const double mu  = AD.lo[1] + (AD.hi[1] - AD.lo[1]) * xi[dx + 1];
-            const double sn  = ProblemData<dx>::direction(phi, mu) * N;
+            const double sn  = direction(phi, mu) * N;
             if (sn >= 0)
               continue;
-            const double ww = -sn * w * (AD.hi[0] - AD.lo[0]) * (AD.hi[1] - AD.lo[1]);
+            const double ww = -sn * w * rad(x) * (AD.hi[0] - AD.lo[0]) * (AD.hi[1] - AD.lo[1]);
             E.fe.X.values(xi.data(), vx.data());
             E.fe.S.values(xi.data() + dx, vs.data());
             if constexpr (dn >= 1)
@@ -2548,7 +2689,7 @@ namespace PhaseSpaceRTE
                   const double gval = inflow_nu_value(x, AD.fphi[a], AD.fmu[a], sg.nu[m], bid);
                   if (gval == 0.0)
                     continue;
-                  const double  ww  = -sn * gval * wn * AD.fw[a];
+                  const double  ww  = -sn * gval * rad(x) * wn * AD.fw[a];
                   const double *psi = &AD.fpsi[a * nS];
                   for (unsigned int ix = 0; ix < nX; ++ix)
                     for (unsigned int is = 0; is < nS; ++is)
@@ -2600,7 +2741,7 @@ namespace PhaseSpaceRTE
             const double gval = inflow_value(x, AD.fphi[a], AD.fmu[a], bid);
             if (gval == 0.0)
               continue;
-            const double  ww  = -sn * gval * w * AD.fw[a];
+            const double  ww  = -sn * gval * rad(x) * w * AD.fw[a];
             const double *psi = &AD.fpsi[a * nS];
             for (unsigned int ix = 0; ix < nX; ++ix)
               for (unsigned int is = 0; is < nS; ++is)
@@ -2615,7 +2756,7 @@ namespace PhaseSpaceRTE
       // is taken per quadrature point (it changes within a face). The
       // frequency faces (dn >= 1) carry no flux and no inflow data: they are
       // not part of the loop.
-      if (optics.graded)
+      if (optics.graded || data.axisym)
         for (int f = 2 * dx; f < 2 * dx + 2 * ds; ++f)
         {
           forest->face_neighbors(i, f, nbs); // empty at mu = mu_min, 1: no flux there
@@ -2684,7 +2825,9 @@ namespace PhaseSpaceRTE
             const unsigned int n_sp = full ? qvol.size() : sx.size();
             for (unsigned int q = 0; q < n_sp; ++q)
             {
-              const Tensor<1, dx> gl = optics.grad_ln_n(full ? xq[q] : sx[q], mat);
+              Tensor<1, dx> gl;
+              if (!data.axisym)
+                gl = optics.grad_ln_n(full ? xq[q] : sx[q], mat);
               const double        JxWq = full ? JxW[q] : sJxW[q];
               const auto &        valq = full ? qx_val[q] : sval[q];
               for (unsigned int k = 0; k < tp.size(); ++k)
@@ -2696,7 +2839,7 @@ namespace PhaseSpaceRTE
                 xi[dx + a_t] = tp[k];
                 const double phi = AD.lo[0] + hphi * xi[dx], mu = AD.lo[1] + hmu * xi[dx + 1];
                 double       vphi, vmu;
-                angular_velocity(gl, phi, mu, vphi, vmu);
+                angular_velocity_at(gl, phi, mu, vphi, vmu);
                 const double vn = sign * (a_n == 0 ? vphi : vmu);
                 if (vn >= 0)
                   continue;
@@ -2784,7 +2927,7 @@ namespace PhaseSpaceRTE
       Tensor<2, dx>      J;
       (void)xi;
       map(g, xc, x, J);
-      prio[i] = ProblemData<dx>::direction(0.5 * (AD.lo[0] + AD.hi[0]), 0.5 * (AD.lo[1] + AD.hi[1])) * x;
+      prio[i] = direction(0.5 * (AD.lo[0] + AD.hi[0]), 0.5 * (AD.lo[1] + AD.hi[1])) * x;
     }
     using Item = std::pair<double, int32_t>;
     std::priority_queue<Item, std::vector<Item>, std::greater<Item>> ready;
@@ -3331,7 +3474,7 @@ namespace PhaseSpaceRTE
   template <int dx, int ds, int dn>
   void Problem<dx, ds, dn>::compute_moment_coefficients(const VectorType &src, std::vector<double> &coef) const
   {
-    const double        factor = ProblemData<dx>::mu_symmetric ? 2.0 : 1.0;
+    const double        factor = moment_factor();
     const unsigned int  nX     = nXm;
     std::vector<double> ce;
     coef.assign(mnodes.size() * nX * n_mom, 0.0);
@@ -3384,7 +3527,7 @@ namespace PhaseSpaceRTE
   void Problem<dx, ds, dn>::apply_diffuse(const VectorType &src, VectorType &dst) const
   {
     const unsigned int  nXf    = mxface[0].size();
-    const double        factor = ProblemData<dx>::mu_symmetric ? 2.0 : 1.0;
+    const double        factor = moment_factor();
     std::vector<double> q(size_t(n_bslots) * nXf, 0.0), integ(size_t(n_bslots) * nXf, 0.0);
     for (const auto &df : dfaces)
     {
@@ -3655,7 +3798,7 @@ namespace PhaseSpaceRTE
   void Problem<dx, ds, dn>::brdf_traces(const VectorType &src, std::vector<double> &integ) const
   {
     const unsigned int  nXf = mxface[0].size(), K1 = brdf_K + 1;
-    const double        factor = ProblemData<dx>::mu_symmetric ? 2.0 : 1.0;
+    const double        factor = moment_factor();
     std::vector<double> J(size_t(n_bslots) * nXf * K1, 0.0), Jb(K1);
     for (const auto &bf : bfaces)
     {
@@ -3782,7 +3925,7 @@ namespace PhaseSpaceRTE
     std::vector<double> integ, Ib;
     brdf_traces(solution, integ);
     const unsigned int nXf = mxface[0].size(), K1 = brdf_K + 1;
-    const double       factor = ProblemData<dx>::mu_symmetric ? 2.0 : 1.0;
+    const double       factor = moment_factor();
     double             in_cells = 0, in_rule = 0, out = 0;
     for (const int32_t p : mleaves)
       for (int f = 0; f < 2 * dx; ++f)
@@ -3869,8 +4012,12 @@ namespace PhaseSpaceRTE
         for (unsigned int is = 0; is < E.nS; ++is)
         {
           double v = 0;
+          // the scattering coefficient of the element (constant on its
+          // spatial cell, so it factors out of the moment integral);
+          // scatter_w[k] = data.sigma_s * scatter_coef[k] + kappa_reemit
           for (unsigned int k = 0; k < n_mom; ++k)
-            v += scatter_w[k] * M(k, is) * I[ix * n_mom + k];
+            v += (leaf_sigma[i] * scatter_coef[k] + (k == 0 ? optics.kappa_reemit : 0.0)) * M(k, is) *
+                 I[ix * n_mom + k];
           d[ix * E.nS + is] = v;
         }
     }
@@ -4423,7 +4570,7 @@ namespace PhaseSpaceRTE
             Point<dx>     x;
             Tensor<2, dx> J;
             map(geo(B), xc, x, J);
-            prio[g] = std::min(prio[g], ProblemData<dx>::direction(0.5 * (lo[0] + hi[0]), 0.5 * (lo[1] + hi[1])) * x);
+            prio[g] = std::min(prio[g], direction(0.5 * (lo[0] + hi[0]), 0.5 * (lo[1] + hi[1])) * x);
           }
         std::vector<int32_t> indeg(NG, 0), out_start(NG + 1, 0), out;
         const auto           edge = [&](const int32_t I, const int64_t q) {
@@ -5404,7 +5551,7 @@ namespace PhaseSpaceRTE
       return;
     const unsigned int  n_sub = std::min(32, std::max(1, int(std::ceil(4 * h / qoi.width()))));
     const QIterated<dx> q(gauss1[E.px + 2], n_sub);
-    const double        factor = (ProblemData<dx>::mu_symmetric ? 2.0 : 1.0) / qoi.W;
+    const double        factor = (moment_factor()) / qoi.W;
     std::vector<double> vv(E.nX);
     for (unsigned int k = 0; k < q.size(); ++k)
     {
@@ -5524,7 +5671,7 @@ namespace PhaseSpaceRTE
     const Geo           g      = geo(c);
     const unsigned int  m      = far_m;
     const QGauss<1> &   g1     = gauss1[m];
-    const double        factor = (ProblemData<dx>::mu_symmetric ? 2.0 : 1.0) / qoi.W;
+    const double        factor = (moment_factor()) / qoi.W;
     std::vector<double> vv(E.nX);
     unsigned int        nq = 1;
     for (int d = 0; d < dx; ++d)
@@ -5707,7 +5854,7 @@ namespace PhaseSpaceRTE
     {
       enriched_forward();
       TimerOutput::Scope  t(timer, "goal: enriched forward");
-      const double        factor = ProblemData<dx>::mu_symmetric ? 2.0 : 1.0;
+      const double        factor = moment_factor();
       std::vector<double> vv, sp, ux;
       for (int32_t i = 0; i < forest->n_local(); ++i)
       {
@@ -6079,12 +6226,14 @@ namespace PhaseSpaceRTE
       std::vector<std::vector<double>>        val(nq, std::vector<double>(nX));
       std::vector<std::vector<Tensor<1, dx>>> grad(nq, std::vector<Tensor<1, dx>>(nX));
       std::vector<double>                     JxW(nq), G(nX * nX);
+      std::vector<Point<dx>>                  xq(nq);
       std::vector<Tensor<1, dx>>              gr(nX);
       for (unsigned int q = 0; q < nq; ++q)
       {
         Point<dx>     x;
         Tensor<2, dx> J;
         map(g, xs[q].data(), x, J);
+        xq[q]                     = x;
         JxW[q]                    = determinant(J) * ws[q];
         const Tensor<2, dx> JinvT = transpose(invert(J));
         E.fe.X.values(xs[q].data(), val[q].data(), gr.data());
@@ -6094,11 +6243,38 @@ namespace PhaseSpaceRTE
       for (unsigned int a = 0; a < AD.w.size(); ++a)
       {
         const double *psi = &AD.psi[a * nS];
+        if (data.axisym)
+        {
+          // the angular term -eta dI/dphi of the r-weighted equation (the
+          // weight r is in JxW); the upwind fluxes on the angular faces are
+          // not part of the element problem
+          const double *dpsi = &AD.dpsi[a * nS * 2];
+          double        vphi, vmu;
+          angular_velocity_at(Tensor<1, dx>(), AD.phi[a], AD.mu[a], vphi, vmu);
+          double ang_d[64];
+          for (unsigned int js = 0; js < nS; ++js)
+            ang_d[js] = vphi * dpsi[js * 2] + vmu * dpsi[js * 2 + 1];
+          for (unsigned int q = 0; q < nq; ++q)
+            for (unsigned int ix = 0; ix < nX; ++ix)
+              for (unsigned int is = 0; is < nS; ++is)
+                {
+                  const double vi = val[q][ix] * psi[is] * JxW[q] * AD.w[a];
+                  const double vr = vi * rad(xq[q]); // the angular term carries no r
+                  double *     Ar = A + size_t(ix * nS + is) * n + 0;
+                  for (unsigned int jx = 0; jx < nX; ++jx)
+                    {
+                      const double sp = AD.s[a] * grad[q][jx] + data.beta * val[q][jx];
+                      for (unsigned int js = 0; js < nS; ++js)
+                        Ar[jx * nS + js] += vr * sp * psi[js] + vi * val[q][jx] * ang_d[js];
+                    }
+                }
+          continue;
+        }
         std::fill(G.begin(), G.end(), 0.0);
         for (unsigned int q = 0; q < nq; ++q)
           for (unsigned int ix = 0; ix < nX; ++ix)
           {
-            const double vi = val[q][ix] * JxW[q];
+            const double vi = val[q][ix] * JxW[q] * rad(xq[q]);
             for (unsigned int jx = 0; jx < nX; ++jx)
               G[ix * nX + jx] += vi * (AD.s[a] * grad[q][jx] + data.beta * val[q][jx]);
           }
@@ -6124,7 +6300,7 @@ namespace PhaseSpaceRTE
         Point<dx>     x;
         Tensor<2, dx> J;
         map(g, xs[q].data(), x, J);
-        const double JxW = determinant(J) * ws[q];
+        const double JxW = determinant(J) * ws[q] * rad(x);
         bool         got = false;
         for (unsigned int a = 0; a < AD.w.size(); ++a)
         {
@@ -6213,7 +6389,7 @@ namespace PhaseSpaceRTE
             for (int a = 0; a < dx; ++a)
               N[a] = sign * cof[a][nrm];
             const double phi = AD.lo[0] + hphi * xi[dx], mu = AD.lo[1] + hmu * xi[dx + 1];
-            const double sn  = ProblemData<dx>::direction(phi, mu) * N;
+            const double sn  = direction(phi, mu) * N;
             const bool   in  = sn < 0;
             const bool   need_data = sn != 0.0 && in != adjoint && (P.nb != -2 || data_face);
             if (!(in && A) && !need_data)
@@ -6222,7 +6398,7 @@ namespace PhaseSpaceRTE
             E.fe.S.values(xi.data() + dx, vs.data());
             for (const unsigned int a : E.face_dofs[f])
               vc[a] = vx[a / nS] * vs[a % nS];
-            const double ww = std::abs(sn) * w * hphi * hmu;
+            const double ww = std::abs(sn) * w * rad(x) * hphi * hmu;
             if (in && A)
               for (const unsigned int a : E.face_dofs[f])
                 for (const unsigned int bb : E.face_dofs[f])
@@ -6328,7 +6504,22 @@ namespace PhaseSpaceRTE
         if (zt)
           for (unsigned int ix = 0; ix < Ep.nX; ++ix)
             tq += vxp[ix] * tt[a * Ep.nX + ix];
-        const double R  = source_value(x, AP.phi[a], AP.mu[a], mat) - su - data.beta * uq;
+        // the residual of the r-weighted equation: r (q - s.grad u - kappa u)
+        // + eta dI/dphi
+        double       R  = rad(x) * (source_value(x, AP.phi[a], AP.mu[a], mat) - su - data.beta * uq);
+        if (data.axisym)
+        {
+          const double *dpsi = &AP.dpsi[a * nS * 2];
+          double        du   = 0;
+          for (unsigned int ix = 0; ix < nX; ++ix)
+            {
+              double s = 0;
+              for (unsigned int is = 0; is < nS; ++is)
+                s += u[ix * nS + is] * dpsi[is * 2];
+              du += vx[ix] * s;
+            }
+          R += ProblemData<dx>::eta_axisym(AP.phi[a], AP.mu[a]) * du;
+        }
         const double wa = JxW * AP.w[a];
         res2 += wa * R * R;
         r_zt += wa * R * tq;
@@ -6363,7 +6554,7 @@ namespace PhaseSpaceRTE
                                  for (int a = 0; a < dx; ++a)
                                    N[a] = sign * cof[a][nrm];
                                  const double phi = AP.lo[0] + hphi * xi[dx], mu = AP.lo[1] + hmu * xi[dx + 1];
-                                 const double sn  = ProblemData<dx>::direction(phi, mu) * N;
+                                 const double sn  = direction(phi, mu) * N;
                                  if (sn >= 0)
                                    return;
                                  double uo = 0;
@@ -6376,7 +6567,7 @@ namespace PhaseSpaceRTE
                                  else if (data_face)
                                    uo = inflow_value(x, phi, mu, bid);
                                  const double jmp = uo - E.fe.value(u, xi.data());
-                                 const double ww  = -sn * w * hphi * hmu;
+                                 const double ww  = -sn * w * rad(x) * hphi * hmu;
                                  jump2 += ww * jmp * jmp;
                                  if (zt)
                                    r_zt += ww * jmp * Ep.fe.value(zt, xi.data());
@@ -7097,7 +7288,7 @@ namespace PhaseSpaceRTE
     {
       std::array<double, 2> alo, ahi;
       ps.angular_box(K.child(a << dx), alo, ahi);
-      const Tensor<1, dx> s = ProblemData<dx>::direction(0.5 * (alo[0] + ahi[0]), 0.5 * (alo[1] + ahi[1]));
+      const Tensor<1, dx> s = direction(0.5 * (alo[0] + ahi[0]), 0.5 * (alo[1] + ahi[1]));
       std::array<int, ncx>    sorder;
       std::array<double, ncx> key;
       for (int bx = 0; bx < ncx; ++bx)
@@ -7765,7 +7956,7 @@ namespace PhaseSpaceRTE
           map(g, xi, x, J);
           const double ex = optics.exact(x, AD.lo[0] + xi[dx] * hphi, AD.lo[1] + xi[dx + 1] * hmu);
           const double uh = E.fe.value(ldofs(solution, i), xi);
-          const double ww = w * determinant(J) * hphi * hmu;
+          const double ww = w * determinant(J) * rad(x) * hphi * hmu;
           I_err += ww * (uh - ex) * (uh - ex);
           I_norm += ww * ex * ex;
           if constexpr (dn >= 1)
@@ -7780,8 +7971,8 @@ namespace PhaseSpaceRTE
       I_norm = std::sqrt(Utilities::MPI::sum(I_norm, comm));
       return;
     }
-    if (optics.inflow || optics.source || !optics.walls.empty() || optics.graded)
-      return; // no reference built in
+    if ((optics.inflow || optics.source || !optics.walls.empty() || optics.graded) && !data.axisym)
+      return; // no reference built in (the axisymmetric cases carry their own)
     // nodal error for the exactly representable cases
     if (data.test_case == ProblemData<dx>::Case::equilibrium || data.test_case == ProblemData<dx>::Case::linear)
     {
@@ -7848,7 +8039,7 @@ namespace PhaseSpaceRTE
         for (unsigned int i = 0; i < nX; ++i)
           phi_h += std::sqrt(4 * numbers::PI) * m[i * n_mom] * v[i];
         const double ex  = data.exact_scalar_flux(x);
-        const double JxW = determinant(J) * q.weight(k);
+        const double JxW = determinant(J) * q.weight(k) * rad(x);
         phi_err += JxW * (phi_h - ex) * (phi_h - ex);
         phi_norm += JxW * ex * ex;
       }
@@ -8185,7 +8376,7 @@ namespace PhaseSpaceRTE
     {
       const int           fw = optics.flux_wall, nrm = fw / 2, ta = nrm == 0 ? 1 : 0;
       std::vector<double> q(np, 0.0);
-      const double        factor = ProblemData<dx>::mu_symmetric ? 2.0 : 1.0;
+      const double        factor = moment_factor();
       const QIterated<2>  qa(QGauss<1>(3), 4);
       Tensor<1, 3>        nn;
       nn[nrm] = (fw & 1) ? 1.0 : -1.0;
@@ -8245,7 +8436,7 @@ namespace PhaseSpaceRTE
     if (optics.ec_diagnostics && dx == 2)
     {
       const unsigned int  nb     = optics.ec_bins;
-      const double        factor = ProblemData<dx>::mu_symmetric ? 2.0 : 1.0;
+      const double        factor = moment_factor();
       // the groups: the frequency boxes (dn >= 1) or the whole phase space
       const unsigned int  ngrp   = (dn >= 1) ? prm.nnu : 1;
       std::vector<double> P(size_t(ngrp) * (nb + 2), 0.0); // bins, then F_0, F_1
@@ -9017,6 +9208,708 @@ namespace PhaseSpaceRTE
   }
 
 
+  // ---------------------------------------------------------------------
+  // The coupling to the fluid solver (radhydro): the model is described in
+  // kernel/include/rte/rte_material_grid.h, the contract with the fluid
+  // solver in coupling/include/coupling/exchange.h.
+  //
+  // Every transport leaf lies inside one coupling cell (checked here), so
+  // the coefficients of a leaf are those of its cell: the extinction and
+  // the volume source are read pointwise from the material field (optics.
+  // extinction / optics.source of the coupling), the scattering
+  // coefficient is constant on the leaf (leaf_sigma).
+  // ---------------------------------------------------------------------
+  template <int dx, int ds, int dn>
+  void Problem<dx, ds, dn>::set_material_field(std::shared_ptr<rte_coupling::MaterialField> field)
+  {
+    mat_field = std::move(field);
+  }
+
+
+  template <int dx, int ds, int dn>
+  void Problem<dx, ds, dn>::coupling_setup()
+  {
+    AssertThrow(dx == 2 && dn == 0,
+                ExcMessage("the coupling is implemented for dim=2 without a frequency axis"));
+    AssertThrow(data.axisym, ExcMessage("the coupling needs the axisymmetric geometry (axisym=1)"));
+    AssertThrow(mat_field, ExcMessage("set_material_field() before coupling_setup()"));
+    setup();
+    leaf_sigma.assign(forest->n_local(), data.sigma_s);
+    leaf_cell.assign(forest->n_local(), 0);
+  }
+
+
+  template <int dx, int ds, int dn>
+  void Problem<dx, ds, dn>::set_material_grid(const coupling::Grid &                     grid,
+                                              const std::vector<coupling::MaterialCell> &cells)
+  {
+    AssertThrow(mat_field, ExcMessage("set_material_field() before set_material_grid()"));
+    AssertThrow(grid.get_brick().axisymmetric,
+                ExcMessage("the coupling grid must be axisymmetric (direction 0 is the radius)"));
+    mat_field->set(grid, cells);
+    // the brick of the coupling grid must be the brick of the transport mesh
+    {
+      Point<dx> lo, hi;
+      bool      first = true;
+      for (const auto &cell : coarse_space.active_cell_iterators())
+        for (unsigned int v = 0; v < cell->n_vertices(); ++v)
+          {
+            const Point<dx> &pv = cell->vertex(v);
+            for (int d = 0; d < dx; ++d)
+              {
+                lo[d] = first ? pv[d] : std::min(lo[d], pv[d]);
+                hi[d] = first ? pv[d] : std::max(hi[d], pv[d]);
+              }
+            first = false;
+          }
+      const coupling::Brick &b = grid.get_brick();
+      for (int d = 0; d < 2; ++d)
+        AssertThrow(std::abs(b.lo[d] - lo[d]) <= 1e-12 * (hi[d] - lo[d]) &&
+                      std::abs(b.hi[d] - hi[d]) <= 1e-12 * (hi[d] - lo[d]),
+                    ExcMessage("the coupling grid does not cover the brick of the transport mesh"));
+    }
+    // every leaf must lie inside one coupling cell
+    const int32_t N = forest->n_local();
+    leaf_sigma.assign(N, 0.0);
+    leaf_cell.assign(N, 0);
+    for (int32_t i = 0; i < N; ++i)
+      {
+        const Geo g = geo(forest->local_cell(i));
+        Point<dx>  xlo, xhi;
+        bool       first = true;
+        for (int v = 0; v < (1 << dx); ++v)
+          {
+            double xi[dx];
+            for (int d = 0; d < dx; ++d)
+              xi[d] = (v >> d) & 1;
+            Point<dx>     x;
+            Tensor<2, dx> J;
+            map(g, xi, x, J);
+            for (int d = 0; d < dx; ++d)
+              {
+                xlo[d] = first ? x[d] : std::min(xlo[d], x[d]);
+                xhi[d] = first ? x[d] : std::max(xhi[d], x[d]);
+              }
+            first = false;
+          }
+        const std::array<double, 2> lo{{xlo[0], xlo[1]}}, hi{{xhi[0], xhi[1]}};
+        const std::array<double, 2> xc{{0.5 * (lo[0] + hi[0]), 0.5 * (lo[1] + hi[1])}};
+        const std::size_t           c = mat_field->locate(xc);
+        AssertThrow(mat_field->contains(c, lo, hi),
+                    ExcMessage("the transport mesh is not aligned with the coupling grid: a leaf "
+                               "of the transport mesh is larger than a coupling cell (the level of "
+                               "the transport mesh is too small, or the meshes are not aligned)"));
+        leaf_cell[i] = c;
+      }
+    refresh_material_coefficients();
+  }
+
+
+  // The scattering coefficient of every leaf is read from the material
+  // field again: sigma_s + kappa_a (1 - f) of the coupling cell of the leaf,
+  // with the coefficients of the current group (the field rebuilds them in
+  // set_group() / set_time_step()).
+  template <int dx, int ds, int dn>
+  void Problem<dx, ds, dn>::refresh_material_coefficients()
+  {
+    AssertThrow(mat_field && mat_field->active(),
+                ExcMessage("set_material_grid() before the coefficients are refreshed"));
+    const int32_t N = forest->n_local();
+    AssertThrow(int32_t(leaf_cell.size()) == N,
+                ExcMessage("set_material_grid() before the coefficients are refreshed"));
+    int any = 0;
+    for (int32_t i = 0; i < N; ++i)
+      {
+        leaf_sigma[i] = mat_field->sigma_eff(leaf_cell[i]);
+        any           = any || leaf_sigma[i] != 0.0;
+      }
+    any_scattering = Utilities::MPI::max(any, comm) > 0 || optics.kappa_reemit != 0.0;
+  }
+
+
+  template <int dx, int ds, int dn>
+  void Problem<dx, ds, dn>::reset_solution()
+  {
+    solution = 0;
+  }
+
+
+  template <int dx, int ds, int dn>
+  unsigned int Problem<dx, ds, dn>::solve_transport()
+  {
+    AssertThrow(mat_field && mat_field->active(),
+                ExcMessage("set_material_grid() before solve_transport()"));
+    assemble();
+    return solve();
+  }
+
+
+  // One record per coupling cell: the volume average of the radiation
+  // energy density u = int I dOmega and of the flux F = int I s dOmega over
+  // the leaves of the cell (r-weighted measures, the mirror symmetry
+  // phi -> -phi of the axisymmetric geometry is the factor 2), and the net
+  // power density q = kappa_a (u - 4 pi B) added to the fluid.
+  template <int dx, int ds, int dn>
+  void Problem<dx, ds, dn>::radiation_cells(std::vector<coupling::RadiationCell> &out) const
+  {
+    AssertThrow(mat_field && mat_field->active(), ExcMessage("set_material_grid() first"));
+    const std::size_t   nc = mat_field->grid().size();
+    // the phase-space measure M = int r int dOmega dx of the leaves of a cell
+    // (= 4 pi x the r-weighted volume of the cell), int r u, int r F_r, int r F_z
+    std::vector<double> acc(nc * 4, 0.0);
+    const double        factor = moment_factor();
+    for (int32_t i = 0; i < forest->n_local(); ++i)
+      {
+        const ElementFE &  E  = efe(i);
+        const AngularData &AD = ang[ang_of[i]];
+        const Geo          g  = geo(forest->local_cell(i));
+        const double *     u  = ldofs(solution, i);
+        const QGauss<dx>   qvol(E.nqx);
+        std::vector<double> vx(E.nX);
+        double              meas = 0, sI = 0, sFr = 0, sFz = 0;
+        for (unsigned int q = 0; q < qvol.size(); ++q)
+          {
+            double xi[dx];
+            for (int d = 0; d < dx; ++d)
+              xi[d] = qvol.point(q)[d];
+            Point<dx>     x;
+            Tensor<2, dx> J;
+            map(g, xi, x, J);
+            E.fe.X.values(xi, vx.data());
+            const double w = determinant(J) * qvol.weight(q) * rad(x);
+            for (unsigned int a = 0; a < AD.w.size(); ++a)
+              {
+                const double *psi = &AD.psi[a * E.nS];
+                double        I   = 0;
+                for (unsigned int ix = 0; ix < E.nX; ++ix)
+                  for (unsigned int is = 0; is < E.nS; ++is)
+                    I += u[E.dof(ix, is, 0)] * vx[ix] * psi[is];
+                // the measure of the angular box of the leaf: the leaves of
+                // a spatial cell tile the angular box, so the sum over them
+                // is the full solid angle 4 pi
+                const double wa = factor * AD.w[a] * w;
+                meas += wa;
+                sI += wa * I;
+                sFr += wa * I * AD.s[a][0]; // xi: the radial component
+                sFz += wa * I * AD.s[a][1]; // mu: the axial component
+              }
+          }
+        const std::size_t c = leaf_cell[i];
+        acc[c * 4 + 0] += meas;
+        acc[c * 4 + 1] += sI;
+        acc[c * 4 + 2] += sFr;
+        acc[c * 4 + 3] += sFz;
+      }
+    MPI_Allreduce(MPI_IN_PLACE, acc.data(), int(acc.size()), MPI_DOUBLE, MPI_SUM, comm);
+    out.assign(nc, coupling::RadiationCell());
+    for (std::size_t c = 0; c < nc; ++c)
+      {
+        const double meas = acc[c * 4 + 0];
+        AssertThrow(meas > 0.0,
+                    ExcMessage("a coupling cell is not covered by the transport mesh"));
+        // the leaves of a cell must cover it exactly: the phase-space measure
+        // of its leaves is 4 pi times the r-weighted volume of the cell
+        const int    ci = int(c % std::size_t(mat_field->grid().n0()));
+        const int    cj = int(c / std::size_t(mat_field->grid().n0()));
+        const double vc = mat_field->grid().volume(ci, cj);
+        AssertThrow(std::abs(meas - 4.0 * numbers::PI * vc) <= 1e-10 * 4.0 * numbers::PI * vc,
+                    ExcMessage("the leaves of a coupling cell do not cover it: the transport "
+                               "mesh is not aligned with the coupling grid"));
+        // u = int I dOmega, F = int I s dOmega (the cell averages)
+        const double u = 4.0 * numbers::PI * acc[c * 4 + 1] / meas;
+        out[c].energy_density = u;
+        out[c].flux[0]         = 4.0 * numbers::PI * acc[c * 4 + 2] / meas;
+        out[c].flux[1]         = 4.0 * numbers::PI * acc[c * 4 + 3] / meas;
+        out[c].q               = mat_field->net(c, u);
+        // the radiation force density: kappa_ext F / c_light (kappa_ext is
+        // the extinction of the cell, F the flux above)
+        const auto f           = mat_field->force(c, out[c].flux);
+        out[c].force[0]        = f[0];
+        out[c].force[1]        = f[1];
+      }
+  }
+
+
+  // The power that leaves the domain through every boundary id:
+  //   P(b) = int_F r int_{s.n > 0} I (s.n) dOmega dA,
+  // with the r-weighted measure and without the factor 2 pi (the fluid
+  // solver multiplies by 2 pi for the physical totals). The histogram is
+  // the same integral split into nphi x nmu bins of (phi, mu).
+  template <int dx, int ds, int dn>
+  void Problem<dx, ds, dn>::escape_power(std::vector<double> &per_boundary,
+                                         std::vector<double> &hist,
+                                         const int            nphi,
+                                         const int            nmu) const
+  {
+    const int           nb = 2 * dx;
+    const double        factor = moment_factor();
+    per_boundary.assign(nb, 0.0);
+    hist.assign(std::size_t(nb) * nphi * nmu, 0.0);
+    for (int32_t i = 0; i < forest->n_local(); ++i)
+      {
+        const CellD &      c  = forest->local_cell(i);
+        const Geo          g  = geo(c);
+        const ElementFE &  E  = efe(i);
+        const AngularData &AD = ang[ang_of[i]];
+        const double *     u  = ldofs(solution, i);
+        std::vector<double> vx(E.nX);
+        for (int f = 0; f < 2 * dx; ++f)
+          {
+            if (!c.touches_root_face(f))
+              continue;
+            if (ps.connectivity->neighbor(c.tree, f).tree >= 0)
+              continue; // an interior face of the brick
+            const int bid = ps.connectivity->boundary_id(c.tree, f);
+            if (bid < 0 || bid >= nb)
+              continue;
+            const int      nrm  = f / 2;
+            const double   sign = (f & 1) ? 1.0 : -1.0;
+            const QGauss<1> q1(E.nqx);
+            unsigned int    nq = 1;
+            for (int d = 0; d < dx; ++d)
+              if (d != nrm)
+                nq *= q1.size();
+            for (unsigned int q = 0; q < nq; ++q)
+              {
+                double       xi[D];
+                double       w = 1;
+                unsigned int r = q;
+                xi[nrm]        = f & 1;
+                for (int d = 0; d < dx; ++d)
+                  if (d != nrm)
+                    {
+                      const unsigned m = r % q1.size();
+                      r /= q1.size();
+                      xi[d] = q1.point(m)[0];
+                      w *= q1.weight(m);
+                    }
+                Point<dx>     x;
+                Tensor<2, dx> J;
+                map(g, xi, x, J);
+                const Tensor<2, dx> cof = cofactor(J);
+                Tensor<1, dx>       N;
+                for (int a = 0; a < dx; ++a)
+                  N[a] = sign * cof[a][nrm];
+                E.fe.X.values(xi, vx.data());
+                // the angular integral of the outgoing flux: a composite rule
+                // in phi and theta (mu = cos theta), where the direction
+                // s(phi, mu) is smooth (the Gauss rule of the element is
+                // exact for I, not for I (s.n))
+                const double       hphi  = AD.hi[0] - AD.lo[0], hmu = AD.hi[1] - AD.lo[1];
+                const double       th_lo = std::acos(std::min(1.0, AD.hi[1]));
+                const double       th_hi = std::acos(std::max(-1.0, AD.lo[1]));
+                const QIterated<1> g5(QGauss<1>(6), 4);
+                std::vector<double> vs(E.nS);
+                for (unsigned int a = 0; a < g5.size(); ++a)
+                  {
+                    const double phi = AD.lo[0] + hphi * g5.point(a)[0];
+                    for (unsigned int b = 0; b < g5.size(); ++b)
+                      {
+                        const double th = th_lo + (th_hi - th_lo) * g5.point(b)[0];
+                        const double mu = std::cos(th);
+                        const double wa = factor * g5.weight(a) * hphi * g5.weight(b) *
+                                          (th_hi - th_lo) * std::sin(th); // dphi dmu
+                        const double sn = direction(phi, mu) * N; // (s.n) |N|
+                        if (sn <= 0)
+                          continue; // outgoing only
+                        const double xs[2] = {(phi - AD.lo[0]) / hphi, (mu - AD.lo[1]) / hmu};
+                        E.fe.S.values(xs, vs.data());
+                        double I = 0;
+                        for (unsigned int ix = 0; ix < E.nX; ++ix)
+                          for (unsigned int is = 0; is < E.nS; ++is)
+                            I += u[E.dof(ix, is, 0)] * vx[ix] * vs[is];
+                        // |N| of (s.n) and of the face measure cancel
+                        const double dP = wa * I * sn * w * rad(x);
+                        per_boundary[bid] += dP;
+                        int ip = int(phi / numbers::PI * nphi);
+                        int im = int((mu + 1.0) * 0.5 * nmu);
+                        ip     = std::min(nphi - 1, std::max(0, ip));
+                        im     = std::min(nmu - 1, std::max(0, im));
+                        hist[(std::size_t(bid) * nphi + ip) * nmu + im] += dP;
+                      }
+                  }
+              }
+          }
+      }
+    MPI_Allreduce(MPI_IN_PLACE, per_boundary.data(), int(per_boundary.size()), MPI_DOUBLE, MPI_SUM, comm);
+    MPI_Allreduce(MPI_IN_PLACE, hist.data(), int(hist.size()), MPI_DOUBLE, MPI_SUM, comm);
+  }
+
+
+  // The maximal error of the intensity at the nodes of the space-angle
+  // basis (the dofs are the nodal values) against a reference I(x, phi, mu).
+  template <int dx, int ds, int dn>
+  double Problem<dx, ds, dn>::max_nodal_error(
+    const std::function<double(const Point<dx> &, double, double)> &ref,
+    const std::function<bool(const Point<dx> &, double, double)> &   mask) const
+  {
+    double m = 0.0;
+    for (int32_t i = 0; i < forest->n_local(); ++i)
+      {
+        const ElementFE &  E  = efe(i);
+        const AngularData &AD = ang[ang_of[i]];
+        const Geo          g  = geo(forest->local_cell(i));
+        const double *     u  = ldofs(solution, i);
+        for (unsigned int ix = 0; ix < E.nX; ++ix)
+          {
+            double xi[dx];
+            E.fe.X.node(ix, xi);
+            Point<dx>     x;
+            Tensor<2, dx> J;
+            map(g, xi, x, J);
+            for (unsigned int is = 0; is < E.nS; ++is)
+              {
+                double xs[ds];
+                E.fe.S.node(is, xs);
+                const double phi = AD.lo[0] + (AD.hi[0] - AD.lo[0]) * xs[0];
+                const double mu  = AD.lo[1] + (AD.hi[1] - AD.lo[1]) * xs[1];
+                if (mask && !mask(x, phi, mu))
+                  continue;
+                m = std::max(m, std::abs(u[E.dof(ix, is, 0)] - ref(x, phi, mu)));
+              }
+          }
+      }
+    return Utilities::MPI::max(m, comm);
+  }
+
+
+  // ---------------------------------------------------------------------
+  // The transport problem of the coupling, ready for repeated solves in
+  // one process: constructed once from the arguments of the driver (the
+  // keys are those of main(), see the usage there), then per fluid step
+  //   set_material_grid(grid, cells) -> solve() -> radiation() / escape()
+  // The mesh, the angular data, the moment mesh and the sweep schedule are
+  // built once; nothing is re-parsed or rebuilt between two solves.
+  // ---------------------------------------------------------------------
+  class CouplingTransport
+  {
+  public:
+    CouplingTransport(std::map<std::string, std::string> &arg);
+
+    // fluid -> transport
+    void set_material_grid(const coupling::Grid &grid, const std::vector<coupling::MaterialCell> &cells)
+    {
+      problem->set_material_grid(grid, cells);
+    }
+    // the time step of the Fleck-Cummings factor (0: off, f = 1)
+    void set_time_step(const double dt)
+    {
+      field->set_time_step(dt);
+    }
+    // any material model (a table, an NLTE model) instead of the gray model
+    // of the constructor: the coefficients of the coupling are rebuilt
+    void set_material_model(std::shared_ptr<rte_coupling::MaterialModel> m)
+    {
+      field->set_material_model(std::move(m));
+      if (field->active())
+        problem->refresh_material_coefficients();
+    }
+    // one quasi-static transport solve per group on the current material
+    // grid; the results are accumulated over the groups
+    void solve()
+    {
+      const int G  = field->n_groups();
+      const int nb = 2 * 2; // the boundary ids of the brick
+      rad.assign(field->grid().size(), coupling::RadiationCell());
+      esc.assign(std::size_t(nb), 0.0);
+      esc_group.assign(std::size_t(G) * std::size_t(nb), 0.0);
+      hist.assign(std::size_t(nb) * std::size_t(nphi) * std::size_t(nmu), 0.0);
+      hist_group.assign(std::size_t(G) * hist.size(), 0.0);
+      hist_inband.assign(hist.size(), 0.0);
+      its = 0;
+      // the solution of the previous solve is not an initial guess: the
+      // groups are independent problems, and the Fleck-Cummings factor
+      // changes the operator (with the effective scattering close to the
+      // extinction, an initial guess of the order of the old solution spoils
+      // the convergence). The gray path without a time step keeps the
+      // behaviour of the first version.
+      const bool                              reset = field->time_step() > 0.0 || G > 1;
+      std::vector<coupling::RadiationCell>    rg;
+      std::vector<double>                     eg, hg;
+      for (int g = 0; g < G; ++g)
+        {
+          // the coefficients of the group, then the solve of the group
+          field->set_group(g);
+          problem->refresh_material_coefficients();
+          if (reset)
+            problem->reset_solution();
+          its += problem->solve_transport();
+          problem->radiation_cells(rg);
+          problem->escape_power(eg, hg, nphi, nmu);
+          for (std::size_t c = 0; c < rad.size(); ++c)
+            {
+              rad[c].q               += rg[c].q;
+              rad[c].energy_density  += rg[c].energy_density;
+              rad[c].flux[0]         += rg[c].flux[0];
+              rad[c].flux[1]         += rg[c].flux[1];
+              rad[c].force[0]        += rg[c].force[0];
+              rad[c].force[1]        += rg[c].force[1];
+            }
+          for (int b = 0; b < nb && b < int(eg.size()); ++b)
+            {
+              esc[std::size_t(b)]                              += eg[std::size_t(b)];
+              esc_group[std::size_t(g) * std::size_t(nb) + std::size_t(b)] = eg[std::size_t(b)];
+            }
+          for (std::size_t k = 0; k < hist.size() && k < hg.size(); ++k)
+            hist[k] += hg[k];
+          // the same histogram, per group: [g][bid][iphi][imu]
+          for (std::size_t k = 0; k < hist.size() && k < hg.size(); ++k)
+            hist_group[std::size_t(g) * hist.size() + k] = hg[k];
+        }
+      // the in-band histogram: the angular distribution of the escaping
+      // power inside the in-band window (the same weights as
+      // inband_escape(), so that its sum over the bins and the boundary ids
+      // is the in-band escaping power up to round-off)
+      for (int g = 0; g < G; ++g)
+        {
+          const double f = field->inband_fraction_group(g);
+          if (f == 0.0)
+            continue;
+          for (std::size_t k = 0; k < hist.size(); ++k)
+            hist_inband[k] += f * hist_group[std::size_t(g) * hist.size() + k];
+        }
+    }
+    // transport -> fluid: one record per coupling cell (flat index order),
+    // summed over the groups; q = kappa_a f (u - 4 pi B), force = kappa F / c
+    const std::vector<coupling::RadiationCell> & radiation() const
+    {
+      return rad;
+    }
+    // the escaping power through every boundary id (2 dx values; no 2 pi),
+    // summed over the groups
+    const std::vector<double> & escape() const
+    {
+      return esc;
+    }
+    // the escaping power of every group: [g * n_bid + bid]
+    const std::vector<double> & escape_group() const
+    {
+      return esc_group;
+    }
+    // the number of photon energy groups (1: the gray model)
+    int n_groups() const
+    {
+      return field->n_groups();
+    }
+    // the escaping power inside the in-band window (eV, see
+    // MaterialField::inband_fraction_group) and its fraction of the total
+    double inband_escape() const
+    {
+      if (esc_group.empty())
+        return 0.0; // no solve yet
+      const int nb = 2 * 2;
+      double    s  = 0.0;
+      for (int g = 0; g < field->n_groups(); ++g)
+        {
+          double e = 0.0;
+          for (int b = 0; b < nb; ++b)
+            e += esc_group[std::size_t(g) * std::size_t(nb) + std::size_t(b)];
+          s += field->inband_fraction_group(g) * e;
+        }
+      return s;
+    }
+    double inband_fraction() const
+    {
+      double t = 0.0;
+      for (const double v : esc)
+        t += v;
+      return t > 0.0 ? inband_escape() / t : 0.0;
+    }
+    // its histogram over the (phi, mu) bins: [bid][iphi][imu]
+    const std::vector<double> & escape_histogram() const
+    {
+      return hist;
+    }
+    // The same histogram, per group: [g][bid][iphi][imu], i.e. the layout
+    // of escape_histogram() preceded by the group index. escape_histogram()
+    // keeps its meaning (the sum over the groups).
+    const std::vector<double> & escape_histogram_group() const
+    {
+      return hist_group;
+    }
+    // The in-band histogram [bid][iphi][imu]: the angular distribution of
+    // the escaping power inside the in-band window, sum_g
+    // inband_fraction_group(g) x histogram(g). Empty before the first solve.
+    const std::vector<double> & inband_histogram() const
+    {
+      return hist_inband;
+    }
+    int hist_nphi() const
+    {
+      return nphi;
+    }
+    int hist_nmu() const
+    {
+      return nmu;
+    }
+    unsigned int iterations() const
+    {
+      return its;
+    }
+    const coupling::Grid & grid() const
+    {
+      return field->grid();
+    }
+    rte_coupling::MaterialField & material()
+    {
+      return *field;
+    }
+    double max_nodal_error(const std::function<double(const Point<2> &, double, double)> &ref,
+                           const std::function<bool(const Point<2> &, double, double)> &   mask = {}) const
+    {
+      return problem->max_nodal_error(ref, mask);
+    }
+
+  private:
+    ProblemData<2>                              data;
+    Optics<2>                                   optics;
+    Parameters                                  prm;
+    std::shared_ptr<rte_coupling::MaterialField> field;
+    std::unique_ptr<Problem<2, 2, 0>>           problem;
+    std::vector<coupling::RadiationCell>        rad;
+    std::vector<double>                         esc, esc_group, hist, hist_group, hist_inband;
+    int                                         nphi = 8, nmu = 8;
+    unsigned int                                its = 0;
+  };
+
+
+  CouplingTransport::CouplingTransport(std::map<std::string, std::string> &arg)
+  {
+    const auto get = [&](const char *key, const std::string &def) -> std::string {
+      const auto it = arg.find(key);
+      return it == arg.end() ? def : it->second;
+    };
+    // the mesh: uniform at `level`, no adaptivity, no field output
+    prm.mode      = "solve";
+    prm.test_case = "coupling";
+    prm.mesh      = get("mesh", "square");
+    prm.level     = std::stoi(get("level", "2"));
+    prm.max_level = prm.level;
+    prm.cycles    = 1;
+    prm.px        = std::stoi(get("px", "1"));
+    prm.ps        = std::stoi(get("ps", "1"));
+    prm.tol       = std::stod(get("tol", "1e-10"));
+    prm.max_its   = std::stoi(get("max_its", "500"));
+    prm.coarse    = "none";
+    prm.vtk       = false;
+    prm.output    = get("output", "runs");
+    // The box of the mesh, in code units: domain_r / domain_z (default 1,
+    // the unit box of the first version, built exactly as before). The
+    // coupling grid of the driver must cover the same box.
+    prm.box_hi[0] = std::stod(get("domain_r", "1"));
+    prm.box_hi[1] = std::stod(get("domain_z", "1"));
+    AssertThrow(prm.box_hi[0] > 0.0 && prm.box_hi[1] > 0.0,
+                ExcMessage("domain_r and domain_z must be positive"));
+    // the axisymmetric geometry; every coefficient comes from the material
+    // grid, the case carries no data of its own
+    data.axisym    = true;
+    data.test_case = ProblemData<2>::Case::source;
+    data.beta      = 0.0;
+    data.sigma_s   = 0.0;
+    data.phase_A   = {1.0}; // isotropic scattering
+    data.harmonics = std::make_shared<SphericalHarmonics>(0, false, true);
+    // the gray model of the material grid
+    rte_coupling::GrayModel model;
+    model.kappa0 = std::stod(get("kappa0", "1"));
+    model.a      = std::stod(get("kappa_a", "1"));
+    model.b      = std::stod(get("kappa_b", "0"));
+    model.sigma0 = std::stod(get("sigma0", "0"));
+    model.stefan = std::stod(get("stefan", "1"));
+    // the synthetic multi-group model (groups=0 or 1: the gray model)
+    model.groups          = std::stoi(get("groups", "0"));
+    model.group_emin      = std::stod(get("group_emin", "1"));
+    model.group_emax      = std::stod(get("group_emax", "1e4"));
+    model.shape_exp       = std::stod(get("shape_exp", "3"));
+    model.sigma_shape_exp = std::stod(get("sigma_shape_exp", "0"));
+    model.group_kb        = std::stod(get("group_kb", "8.617333262e-5"));
+    // the in-band window (eV): parsed before the groups, because
+    // inband_group=1 builds the group edges from it
+    double ib_lo = 90.9, ib_hi = 92.8;
+    {
+      const std::string ib = get("inband", "90.9:92.8");
+      const auto        c  = ib.find(':');
+      AssertThrow(c != std::string::npos, ExcMessage("inband=<lo>:<hi> (eV)"));
+      ib_lo = std::stod(ib.substr(0, c));
+      ib_hi = std::stod(ib.substr(c + 1));
+    }
+    // Fixed group edges. group_edges=<e_0>:<e_1>:...:<e_G> (eV, strictly
+    // ascending) replaces the log-uniform grid of `groups`;
+    // inband_group=1 builds that list from the log-uniform grid with the
+    // in-band window as exactly one group (see rte_material_grid.h). A table
+    // brings its own edges, so neither is allowed with material_table.
+    const std::string group_edges_arg = get("group_edges", "");
+    const bool        inband_group    = get("inband_group", "0") != "0";
+    if (!group_edges_arg.empty() || inband_group)
+      {
+        AssertThrow(
+          get("material_table", "").empty(),
+          ExcMessage("group_edges / inband_group are for the gray model: a table brings its "
+                     "own group edges (the edges record of the file)"));
+        if (!group_edges_arg.empty())
+          {
+            std::vector<double> edges;
+            std::size_t         pos = 0;
+            for (;;)
+              {
+                const auto        c   = group_edges_arg.find(':', pos);
+                const std::string tok = group_edges_arg.substr(
+                  pos, c == std::string::npos ? std::string::npos : c - pos);
+                AssertThrow(!tok.empty(),
+                            ExcMessage("group_edges=<e_0>:<e_1>:...:<e_G> (eV)"));
+                edges.push_back(std::stod(tok));
+                if (c == std::string::npos)
+                  break;
+                pos = c + 1;
+              }
+            model.set_group_edges(edges);
+          }
+        else
+          {
+            AssertThrow(
+              model.groups > 1,
+              ExcMessage("inband_group=1 needs groups > 1: the log-uniform grid it refines"));
+            model.set_group_edges(rte_coupling::group_edges_with_inband(
+              model.groups, model.group_emin, model.group_emax, ib_lo, ib_hi));
+          }
+      }
+    field        = std::make_shared<rte_coupling::MaterialField>(model);
+    // a table driven model (material_table=<file>) replaces the gray model:
+    // the groups, their edges and the coefficients come from the file, the
+    // gray model above is only the spectral shape (Planck function of the
+    // groups, in-band fractions) of the table
+    const std::string table = get("material_table", "");
+    if (!table.empty())
+      {
+        auto tm = std::make_shared<rte_coupling::TableMaterialModel>();
+        tm->load(table);
+        tm->set_spectral_shape(model);
+        field->set_material_model(tm);
+      }
+    // the in-band window (eV) and the speed of light of the radiation force
+    field->set_inband(ib_lo, ib_hi);
+    field->set_light_speed(std::stod(get("c_light", "1")));
+    // the time step of the Fleck-Cummings factor (0: off)
+    field->set_time_step(std::stod(get("dt", "0")));
+    if (get("bc", "vacuum") == "blackbody")
+      field->set_boundary(rte_coupling::MaterialField::Boundary::blackbody);
+    nphi = std::stoi(get("hist_phi", "8"));
+    nmu  = std::stoi(get("hist_mu", "8"));
+    // the coefficients of the solver are read from the material grid
+    const auto f = field;
+    optics.extinction = [f](const Point<2> &x, double, double, unsigned int) {
+      return f->extinction_at({{x[0], x[1]}});
+    };
+    optics.source = [f](const Point<2> &x, double, double, unsigned int) {
+      return f->emission_at({{x[0], x[1]}});
+    };
+    optics.inflow = [f](const Point<2> &x, const double phi, const double mu, const int bid) {
+      return f->inflow_at({{x[0], x[1]}}, phi, mu, bid);
+    };
+    problem = std::make_unique<Problem<2, 2, 0>>(data, optics, prm);
+    problem->set_material_field(field);
+    problem->coupling_setup();
+  }
+
   template <int dx, int ds, int dn>
   int run_problem(std::map<std::string, std::string> &arg)
   {
@@ -9097,6 +9990,20 @@ namespace PhaseSpaceRTE
     ProblemData<dx> data;
     data.sigma_s = prm.sigma;
     data.beta    = std::stod(arg["beta"]);
+    // the axisymmetric geometry (r, z): axisym=1, or case=axisym-*
+    const bool axisym = arg["axisym"] == "1" || prm.test_case.rfind("axisym", 0) == 0;
+    AssertThrow(!axisym || dx == 2, ExcMessage("the axisymmetric geometry needs dim=2"));
+    AssertThrow(!axisym || dn == 0, ExcMessage("axisym: the frequency axis (dn=1) is not implemented yet"));
+    if (axisym)
+      {
+        AssertThrow(prm.qoi.empty(), ExcMessage("axisym: qoi=... (estimator=dwr) is not implemented yet"));
+        AssertThrow(!prm.hp, ExcMessage("axisym: hp=1 is not implemented yet"));
+        AssertThrow(prm.walls.empty(), ExcMessage("axisym: walls are not implemented yet"));
+      }
+    data.axisym = axisym;
+    if (axisym)
+      std::cout << "axisymmetric geometry (r, z): phi in [0, pi], mu in [-1, 1], r-weighted measures"
+                << std::endl;
     if (prm.phase == "iso")
       data.phase_A = {1.0};
     else if (prm.phase == "lin") // 1 + s.s'
@@ -9116,8 +10023,10 @@ namespace PhaseSpaceRTE
     }
     else
       AssertThrow(false, ExcMessage("unknown phase function " + prm.phase));
+    // axisymmetric: mu in [-1, 1] (every l) and the mirror symmetry
+    // phi -> -phi (only m >= 0)
     data.harmonics = std::make_shared<SphericalHarmonics>(data.phase_A.size() - 1,
-                                                          ProblemData<dx>::mu_symmetric);
+                                                          axisym ? false : ProblemData<dx>::mu_symmetric, axisym);
     if (prm.mode == "equilibrium")
     {
       data.test_case = ProblemData<dx>::Case::equilibrium;
@@ -9601,6 +10510,64 @@ namespace PhaseSpaceRTE
       };
       optics.temperature = true;
     }
+    else if (cs == "axisym-mms")
+    {
+      // manufactured solution of the axisymmetric equation
+      //   r xi dI/dr + r mu dI/dz - eta dI/dphi + r kappa I = r q
+      // I = 1 + a r + b z + c r phi + d mu lies in the discrete space
+      // Q1(r) x Q1(z) x Q1(phi) x Q1(mu), and
+      //   q = xi (a + c phi) + mu b - eta c + kappa I
+      // is smooth (the r of dI/dphi = c r cancels the 1/r). The source and the
+      // inflow are evaluated at the quadrature points of the matrix, so the
+      // nodal error is round-off on any mesh.
+      AssertThrow(prm.walls.empty(), ExcMessage("axisym-mms: no walls"));
+      const double a = std::stod(arg["ax_a"]), b = std::stod(arg["ax_b"]), c = std::stod(arg["ax_c"]),
+                   d = std::stod(arg["ax_d"]);
+      const double beta = data.beta;
+      data.sigma_s     = 0.0;
+      optics.mms       = true;
+      optics.discrete  = true;
+      const auto exact = [a, b, c, d](const Point<dx> &x, const double phi, const double mu) {
+        return 1.0 + a * x[0] + b * x[1] + c * x[0] * phi + d * mu;
+      };
+      optics.exact      = exact;
+      data.exact_axisym = exact;
+      optics.source     = [a, b, c, d, beta](const Point<dx> &x, const double phi, const double mu,
+                                             const unsigned int) {
+        const double st  = std::sqrt(std::max(0.0, 1.0 - mu * mu));
+        const double xi  = st * std::cos(phi), eta = st * std::sin(phi);
+        const double I   = 1.0 + a * x[0] + b * x[1] + c * x[0] * phi + d * mu;
+        return xi * (a + c * phi) + mu * b - eta * c + beta * I;
+      };
+    }
+    else if (cs == "axisym-slab")
+    {
+      // plane-parallel slab along the axis z in the axisymmetric geometry:
+      // I = I(z, mu) is independent of r and of phi, the r-weighted equation
+      // reduces to mu dI/dz + kappa I = q, the reference of the slab case
+      // with mu the cosine to the axis. A check of the r-weighting and of the
+      // angular term (eta dI/dphi = 0): the solution must not depend on r.
+      AssertThrow(prm.walls.empty(), ExcMessage("axisym-slab: no walls"));
+      data.test_case      = ProblemData<dx>::Case::slab;
+      data.slab_reference = std::make_shared<PlaneParallelReference>(data.beta, data.sigma_s, data.phase_A);
+      const auto ref      = data.slab_reference;
+      // the reference of the error output (data.exact_intensity /
+      // exact_scalar_flux are axisym-aware); optics.exact stays unset, so that
+      // the scalar flux error is reported as well
+      data.exact_axisym = [ref](const Point<dx> &x, double, const double mu) { return ref->intensity(x[1], mu); };
+      // z = 0 (id 2): isotropic incidence; z = 1 (id 3): vacuum; the lateral
+      // boundary r = 1 (id 1): the slab solution; the axis r = 0 (id 0): the
+      // weight r makes the flux vanish
+      optics.inflow = [ref](const Point<dx> &x, double, const double mu, const int id) {
+        if (id == 2)
+          return mu > 0.0 ? 1.0 : 0.0;
+        if (id == 3)
+          return 0.0;
+        if (id == 1)
+          return ref->intensity(x[1], mu);
+        return 0.0;
+      };
+    }
     else if (cs == "mms")
     {
       // manufactured: I = (1 + a.x)(1 + 0.1 |phi| + 0.2 mu) in the discrete
@@ -10017,7 +10984,8 @@ int main(int argc, char **argv)
       {"est_out", "0"},   {"ai_out", "0"},     {"vtk", "1"},       {"ai_cmd", ""},
       {"max_dofs", "0"},  {"ec", ""},           {"dn", "0"},          {"pn", "0"},
       {"nnu", "1"},        {"nu", ""},            {"nu_beta", ""},      {"nu_breaks", ""},
-      {"nu_tol", "1e-10"},
+      {"nu_tol", "1e-10"}, {"axisym", "0"},
+      {"ax_a", "0.3"}, {"ax_b", "0.2"}, {"ax_c", "0.1"}, {"ax_d", "0.15"},
       {"ec_dir", "hyperforest/runs/ec_slab/tables"},
       {"ec_meta", "hyperforest/runs/ec_slab/meta.json"}};
     for (int i = 1; i < argc; ++i)
@@ -10046,6 +11014,9 @@ int main(int argc, char **argv)
                                      " are log-uniform in nu)"
                                      " [nu_beta=<v0>:<v1>:...] [nu_breaks=<b0>:<b1>:...] (case=nu-slab: the"
                                      " extinction of the frequency axis and its kinks)"
+                                     " [axisym=0|1] (the axisymmetric geometry (r, z): the r-weighted equation"
+                                     " r xi dI/dr + r mu dI/dz - eta dI/dphi + r kappa I = r q; case=axisym-mms"
+                                     " (manufactured solution), case=axisym-slab (plane-parallel slab along z))"
                                      " [nu_tol=1e-10] (the relative tolerance of the verification of the"
                                      " frequency boxes: the net loss of the slab is a cancelling quantity)"));
       arg[a.substr(0, pos)] = a.substr(pos + 1);
