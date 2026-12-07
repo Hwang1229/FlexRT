@@ -244,6 +244,52 @@ namespace PhaseSpaceRTE
       if (piv[k] != k)
         std::swap(y[k], y[piv[k]]);
   }
+  // Y = A X with the nb right-hand sides of X stored row-major (n x nb, the
+  // rows of X are the vectors): A = P^T L U is applied to the columns of X
+  // without forming A (the factors are applied to the nb vectors at once,
+  // so the inner loops run over contiguous rows of length nb)
+  inline void lu_vmult_block(const double *   LU,
+                             const int *      piv,
+                             const unsigned int n,
+                             const unsigned int nb,
+                             const double *   X,
+                             double *         Y)
+  {
+    for (unsigned int r = 0; r < n; ++r) // Z = U X
+    {
+      double *yr = Y + size_t(r) * nb;
+      for (unsigned int d = 0; d < nb; ++d)
+        yr[d] = 0.0;
+      for (unsigned int j = r; j < n; ++j)
+      {
+        const double u = LU[r * n + j];
+        if (u != 0.0)
+        {
+          const double *xj = X + size_t(j) * nb;
+          for (unsigned int d = 0; d < nb; ++d)
+            yr[d] += u * xj[d];
+        }
+      }
+    }
+    for (int r = int(n) - 1; r >= 1; --r) // Y = L Z (unit diagonal, in place: the
+    {                                     // rows j < r must still hold Z)
+      double *yr = Y + size_t(r) * nb;
+      for (unsigned int j = 0; j < unsigned(r); ++j)
+      {
+        const double l = LU[r * n + j];
+        if (l != 0.0)
+        {
+          const double *yj = Y + size_t(j) * nb;
+          for (unsigned int d = 0; d < nb; ++d)
+            yr[d] += l * yj[d];
+        }
+      }
+    }
+    for (int k = n - 1; k >= 0; --k) // Y = P^T Y
+      if (piv[k] != k)
+        for (unsigned int d = 0; d < nb; ++d)
+          std::swap(Y[size_t(k) * nb + d], Y[size_t(piv[k]) * nb + d]);
+  }
   // the transposed operations (A = P^T L U, A^T = U^T L^T P): x <- A^{-T} x
   inline void lu_solve_T(const double *LU, const int *piv, const unsigned int n, double *x)
   {
@@ -4150,20 +4196,29 @@ namespace PhaseSpaceRTE
       const CellD & c = forest->local_cell(i);
       const int32_t I = M.of_local[i];
       mirror_prolongation(c, I, Pi.data());
-      for (unsigned int k = 0; k < n; ++k) // A_ii from its LU
+      if constexpr (dn >= 1)
+        // the frequency boxes: T = A_ii Pi straight from the LU of A_ii (the
+        // factors are applied to the nb columns of Pi, A_ii is never formed).
+        // The same product as the path below, up to round-off; that path is
+        // kept for dn = 0 unchanged.
+        lu_vmult_block(&diag[size_t(i) * n * n], &piv[size_t(i) * n], n, nb, Pi.data(), T.data());
+      else
       {
-        std::fill(e.begin(), e.end(), 0.0);
-        e[k] = 1;
-        lu_vmult(&diag[size_t(i) * n * n], &piv[size_t(i) * n], n, e.data(), col.data());
+        for (unsigned int k = 0; k < n; ++k) // A_ii from its LU
+        {
+          std::fill(e.begin(), e.end(), 0.0);
+          e[k] = 1;
+          lu_vmult(&diag[size_t(i) * n * n], &piv[size_t(i) * n], n, e.data(), col.data());
+          for (unsigned int a = 0; a < n; ++a)
+            Ai[a * n + k] = col[a];
+        }
+        std::fill(T.begin(), T.end(), 0.0);
         for (unsigned int a = 0; a < n; ++a)
-          Ai[a * n + k] = col[a];
+          for (unsigned int c2 = 0; c2 < n; ++c2)
+            if (Ai[a * n + c2] != 0.0)
+              for (unsigned int d = 0; d < nb; ++d)
+                T[a * nb + d] += Ai[a * n + c2] * Pi[c2 * nb + d];
       }
-      std::fill(T.begin(), T.end(), 0.0);
-      for (unsigned int a = 0; a < n; ++a)
-        for (unsigned int c2 = 0; c2 < n; ++c2)
-          if (Ai[a * n + c2] != 0.0)
-            for (unsigned int d = 0; d < nb; ++d)
-              T[a * nb + d] += Ai[a * n + c2] * Pi[c2 * nb + d];
       add(I, I, 0, nullptr);
       for (int64_t k = row_start[i]; k < row_start[i + 1]; ++k)
       {
