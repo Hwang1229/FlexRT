@@ -270,3 +270,27 @@ add_test(NAME phase_space_nu_box_solve_np4 COMMAND mpirun -np 4 $<TARGET_FILE:rt
          case=nu-slab dn=1 nnu=4 pn=0 nu=0.5:4 nu_beta=0.5:1:1.5:2 cycles=1 level=1 mesh=layers:8
          tol=1e-14 vtk=0 output=${CMAKE_BINARY_DIR}/test-output)
 set_tests_properties(phase_space_nu_box_solve_np4 PROPERTIES FAIL_REGULAR_EXPRESSION "Exception")
+# the mirror coarse space with the coefficients of the frequency axis
+# (case=ec-slab): the coarse space is built with every box and released with
+# it (only one coarse operator in memory at a time) and the boxes must
+# reproduce the two-factor phase space with the table of their box. The
+# convergence test of the box solve is global: the ranks that own no cell of
+# a box take part in the collectives of the box solve.
+add_test(NAME phase_space_nu_mirror_coarse_ec_slab_np4 COMMAND mpirun -np 4 $<TARGET_FILE:rte_phase_space>
+         case=ec-slab dn=1 pn=0 mesh=layers:4 level=1 px=1 ps=1 uniform=1 cycles=1 max_level=1 vtk=0
+         tol=1e-14 coarse=mirror walls=0:s0.8,1:s0.8,2:s1,3:s1
+         ec_dir=${PROJECT_SOURCE_DIR}/hyperforest/runs/ec_slab/tables
+         ec_meta=${PROJECT_SOURCE_DIR}/hyperforest/runs/ec_slab/meta.json
+         output=${CMAKE_BINARY_DIR}/test-output)
+set_tests_properties(phase_space_nu_mirror_coarse_ec_slab_np4 PROPERTIES FAIL_REGULAR_EXPRESSION "Exception")
+# the mirror coarse space with more frequency boxes than the existing test:
+# the geometry of the coarse space (the coarse boxes, the couplings between
+# them, the groups of the mirror images and the sweep order) is the same for
+# every frequency box, so it is computed once and reused; only the values of
+# the Galerkin operator and their LU are computed with the box. The boxes
+# must reproduce each other and the two-factor phase space.
+add_test(NAME phase_space_nu_mirror_coarse_nnu4_np3 COMMAND mpirun -np 3 $<TARGET_FILE:rte_phase_space>
+         case=mirror-box dn=1 nnu=4 pn=0 walls=0:s1,1:s1 coarse=mirror cycles=1 level=2 tol=1e-12
+         output=${CMAKE_BINARY_DIR}/test-output)
+set_tests_properties(phase_space_nu_mirror_coarse_nnu4_np3 PROPERTIES FAIL_REGULAR_EXPRESSION "Exception")
+

@@ -734,6 +734,27 @@ namespace PhaseSpaceRTE
       mutable unsigned int n_solves = 0, n_inner = 0;
     };
     std::unique_ptr<MirrorCoarse> mirror;
+    // The structure of the Galerkin operator of the mirror coarse space:
+    // the rows, the columns, the kind of every block, the groups of the
+    // mirror images, their use in the sweep and the sweep order. They
+    // depend only on the geometry of the phase space (the couplings between
+    // the coarse boxes and their kind), not on the coefficients. With a
+    // frequency axis (dn >= 1) they are the same for every frequency box:
+    // they are computed once and reused, and only the values of the blocks
+    // and their LU are computed with the box.
+    struct MirrorStruct
+    {
+      bool                 valid = false;
+      unsigned int         nb = 0;
+      std::vector<int64_t> row_start;
+      std::vector<int32_t> col;
+      std::vector<int32_t> kinds;
+      std::vector<char>    use;
+      std::vector<int32_t> group_of_box; // the group of every box
+      std::vector<int32_t> group_start, group_box, group_order;
+      std::vector<int64_t> lu_start;
+    };
+    std::unique_ptr<MirrorStruct> mirror_struct;
     // setup_mirror(box): the coarse space of the whole phase space (box < 0,
     // dn = 0) or of one frequency box (box >= 0, dn >= 1). The coarse basis
     // of a frequency box is constant in the frequency inside a tree, so the
@@ -4042,6 +4063,8 @@ namespace PhaseSpaceRTE
               AssertThrow(ok, ExcMessage("coarse=mirror: the coarse cells must span [0, 1] along the mirror axes"));
             }
     }
+    if (!mirror_struct)
+      mirror_struct = std::make_unique<MirrorStruct>();
     MirrorCoarse &M = *mirror;
 
     // the cells of the coarse space: all the local cells (dn = 0) or the
@@ -4205,72 +4228,231 @@ namespace PhaseSpaceRTE
       }
       allb = std::vector<double>();
       const int32_t NB = M.boxes.size();
-      M.row_start.assign(NB + 1, 0);
-      M.col.clear();
-      M.val.clear();
-      std::vector<int> kinds;
-      for (const auto &kv : blocks) // sorted by rows
+      // The structure of the operator (the rows, the columns, the kind of
+      // every block, the groups of the mirror images, their use in the sweep
+      // and the sweep order) depends only on the geometry of the phase space
+      // (the couplings between the coarse boxes and their kind), not on the
+      // coefficients. With a frequency axis it is the same for every
+      // frequency box: it is computed once and reused. Only the values of
+      // the blocks and their LU depend on the coefficients of the box.
+      MirrorStruct &S = *mirror_struct;
+      bool          same = S.valid && S.nb == nb && (int32_t)S.col.size() == (int32_t)blocks.size() &&
+                  S.row_start.size() == (size_t)NB + 1;
+      if (same) // the same blocks, in the same rows, with the same kind
       {
-        ++M.row_start[kv.first.first + 1];
-        M.col.push_back(kv.first.second);
-        kinds.push_back(kv.second.kind);
-        M.val.insert(M.val.end(), kv.second.v.begin(), kv.second.v.end());
+        std::vector<int64_t> rs(NB + 1, 0);
+        for (const auto &kv : blocks)
+          ++rs[kv.first.first + 1];
+        for (int32_t I = 0; I < NB; ++I)
+          rs[I + 1] += rs[I];
+        same = (rs == S.row_start);
+        if (same)
+        {
+          size_t q = 0;
+          for (const auto &kv : blocks)
+          {
+            if (S.col[q] != kv.first.second || S.kinds[q] != kv.second.kind)
+            {
+              same = false;
+              break;
+            }
+            ++q;
+          }
+        }
       }
-      blocks.clear();
-      for (int32_t I = 0; I < NB; ++I)
-        M.row_start[I + 1] += M.row_start[I];
+      if (same)
+      {
+        // the cached structure
+        M.row_start   = S.row_start;
+        M.col         = S.col;
+        M.use         = S.use;
+        M.group_start = S.group_start;
+        M.group_box   = S.group_box;
+        M.group_order = S.group_order;
+        M.lu_start    = S.lu_start;
+        // the values of the blocks: they depend on the coefficients
+        M.val.clear();
+        M.val.reserve(blocks.size() * nb * nb);
+        for (const auto &kv : blocks)
+          M.val.insert(M.val.end(), kv.second.v.begin(), kv.second.v.end());
+        blocks.clear();
+      }
+      else
+      {
+        S.nb = nb;
+        S.row_start.assign(NB + 1, 0);
+        S.col.clear();
+        S.kinds.clear();
+        for (const auto &kv : blocks) // sorted by rows
+        {
+          ++S.row_start[kv.first.first + 1];
+          S.col.push_back(kv.first.second);
+          S.kinds.push_back(kv.second.kind);
+        }
+        for (int32_t I = 0; I < NB; ++I)
+          S.row_start[I + 1] += S.row_start[I];
 
       // groups: the mirror images of a box (connected by mirror blocks), at
       // most 2^(mirror axes) boxes (on meshes that are not mirror-symmetric
       // the remaining mirror couplings are ordinary ones)
-      std::vector<int32_t> root(NB), gsize(NB, 1);
-      std::iota(root.begin(), root.end(), 0);
-      const auto find = [&](int32_t a) {
-        while (root[a] != a)
-          a = root[a] = root[root[a]];
-        return a;
-      };
-      int32_t max_group = 1;
-      for (int d = 0; d < dx; ++d)
-        max_group *= M.axis[d] ? 2 : 1;
-      for (int32_t I = 0; I < NB; ++I)
-        for (int64_t q = M.row_start[I]; q < M.row_start[I + 1]; ++q)
-          if (kinds[q] & 1)
-          {
-            const int32_t a = find(I), b = find(M.col[q]);
-            if (a != b && gsize[a] + gsize[b] <= max_group)
+        std::vector<int32_t> root(NB), gsize(NB, 1);
+        std::iota(root.begin(), root.end(), 0);
+        const auto find = [&](int32_t a) {
+          while (root[a] != a)
+            a = root[a] = root[root[a]];
+          return a;
+        };
+        int32_t max_group = 1;
+        for (int d = 0; d < dx; ++d)
+          max_group *= M.axis[d] ? 2 : 1;
+        for (int32_t I = 0; I < NB; ++I)
+          for (int64_t q = S.row_start[I]; q < S.row_start[I + 1]; ++q)
+            if (S.kinds[q] & 1)
             {
-              root[a] = b;
-              gsize[b] += gsize[a];
+              const int32_t a = find(I), b = find(S.col[q]);
+              if (a != b && gsize[a] + gsize[b] <= max_group)
+              {
+                root[a] = b;
+                gsize[b] += gsize[a];
+              }
+            }
+        S.group_of_box.assign(NB, -1);
+        S.group_start.assign(1, 0);
+        S.group_box.clear();
+        {
+          std::map<int32_t, std::vector<int32_t>> members;
+          for (int32_t I = 0; I < NB; ++I)
+            members[find(I)].push_back(I);
+          for (const auto &m : members)
+          {
+            for (const int32_t I : m.second)
+            {
+              S.group_of_box[I] = S.group_start.size() - 1;
+              S.group_box.push_back(I);
+            }
+            S.group_start.push_back(S.group_box.size());
+          }
+        }
+        const int32_t NG = S.group_start.size() - 1;
+
+        // the blocks in the diagonal of a group (use 2): the LU of the
+        // groups' diagonal blocks is factored below, with the values of the
+        // blocks (which depend on the coefficients of the box)
+        S.use.assign(S.col.size(), 0);
+        S.lu_start.assign(NG + 1, 0);
+        for (int32_t g = 0; g < NG; ++g)
+        {
+          const int64_t k = S.group_start[g + 1] - S.group_start[g];
+          S.lu_start[g + 1] = S.lu_start[g] + k * nb * k * nb;
+        }
+        for (int32_t g = 0; g < NG; ++g)
+          for (unsigned int a = 0; a < (unsigned int)(S.group_start[g + 1] - S.group_start[g]); ++a)
+          {
+            const int32_t I = S.group_box[S.group_start[g] + a];
+            for (int64_t q = S.row_start[I]; q < S.row_start[I + 1]; ++q)
+              if (S.group_of_box[S.col[q]] == g)
+                S.use[q] = 2;
+          }
+
+        // sweep order of the groups: flow order (Kahn) without the interface
+        // reflections; remaining cycles broken at the waiting group of smallest
+        // priority = mean direction . centre, as on the fine level
+        std::vector<double> prio(NG, std::numeric_limits<double>::max());
+        for (int32_t g = 0; g < NG; ++g)
+          for (int64_t a = S.group_start[g]; a < S.group_start[g + 1]; ++a)
+          {
+            const CellD &         B = M.boxes[S.group_box[a]];
+            std::array<double, 2> lo, hi;
+            ps.angular_box(B, lo, hi);
+            double        xc[3] = {0.5, 0.5, 0.5};
+            Point<dx>     x;
+            Tensor<2, dx> J;
+            map(geo(B), xc, x, J);
+            prio[g] = std::min(prio[g], ProblemData<dx>::direction(0.5 * (lo[0] + hi[0]), 0.5 * (lo[1] + hi[1])) * x);
+          }
+        std::vector<int32_t> indeg(NG, 0), out_start(NG + 1, 0), out;
+        const auto           edge = [&](const int32_t I, const int64_t q) {
+          return S.use[q] != 2 && !(S.kinds[q] & 2) && S.group_of_box[S.col[q]] != S.group_of_box[I];
+        };
+        for (int32_t I = 0; I < NB; ++I)
+          for (int64_t q = S.row_start[I]; q < S.row_start[I + 1]; ++q)
+            if (edge(I, q))
+            {
+              ++indeg[S.group_of_box[I]];
+              ++out_start[S.group_of_box[S.col[q]] + 1];
+            }
+        for (int32_t g = 0; g < NG; ++g)
+          out_start[g + 1] += out_start[g];
+        out.resize(out_start[NG]);
+        {
+          std::vector<int32_t> fill(out_start.begin(), out_start.end() - 1);
+          for (int32_t I = 0; I < NB; ++I)
+            for (int64_t q = S.row_start[I]; q < S.row_start[I + 1]; ++q)
+              if (edge(I, q))
+                out[fill[S.group_of_box[S.col[q]]]++] = S.group_of_box[I];
+        }
+        using Item = std::pair<double, int32_t>;
+        std::priority_queue<Item, std::vector<Item>, std::greater<Item>> ready;
+        std::set<Item>                                                    waiting;
+        std::vector<char>                                                 queued(NG, 0);
+        for (int32_t g = 0; g < NG; ++g)
+          if (indeg[g] == 0)
+          {
+            ready.push({prio[g], g});
+            queued[g] = 1;
+          }
+          else
+            waiting.insert({prio[g], g});
+        S.group_order.clear();
+        while (int32_t(S.group_order.size()) < NG)
+        {
+          if (ready.empty())
+          {
+            const Item it = *waiting.begin();
+            waiting.erase(waiting.begin());
+            ready.push(it);
+            queued[it.second] = 1;
+          }
+          const int32_t g = ready.top().second;
+          ready.pop();
+          S.group_order.push_back(g);
+          for (int32_t k = out_start[g]; k < out_start[g + 1]; ++k)
+          {
+            const int32_t h = out[k];
+            if (--indeg[h] == 0 && !queued[h])
+            {
+              waiting.erase({prio[h], h});
+              ready.push({prio[h], h});
+              queued[h] = 1;
             }
           }
-      std::vector<int32_t> group(NB, -1);
-      M.group_start.assign(1, 0);
-      M.group_box.clear();
-      {
-        std::map<int32_t, std::vector<int32_t>> members;
-        for (int32_t I = 0; I < NB; ++I)
-          members[find(I)].push_back(I);
-        for (const auto &m : members)
-        {
-          for (const int32_t I : m.second)
-          {
-            group[I] = M.group_start.size() - 1;
-            M.group_box.push_back(I);
-          }
-          M.group_start.push_back(M.group_box.size());
         }
+        std::vector<int32_t> pos(NG);
+        for (int32_t k = 0; k < NG; ++k)
+          pos[S.group_order[k]] = k;
+        for (int32_t I = 0; I < NB; ++I)
+          for (int64_t q = S.row_start[I]; q < S.row_start[I + 1]; ++q)
+            if (S.use[q] != 2)
+              S.use[q] = pos[S.group_of_box[S.col[q]]] < pos[S.group_of_box[I]];
+        S.valid = true;
+        // the structure of the operator
+        M.row_start   = S.row_start;
+        M.col         = S.col;
+        M.use         = S.use;
+        M.group_start = S.group_start;
+        M.group_box   = S.group_box;
+        M.group_order = S.group_order;
+        M.lu_start    = S.lu_start;
+        // the values of the blocks: they depend on the coefficients of the box
+        M.val.clear();
+        M.val.reserve(blocks.size() * nb * nb);
+        for (const auto &kv : blocks)
+          M.val.insert(M.val.end(), kv.second.v.begin(), kv.second.v.end());
+        blocks.clear();
       }
+      // LU of the groups' diagonal blocks: the values depend on the
+      // coefficients of the box
       const int32_t NG = M.group_start.size() - 1;
-
-      // LU of the groups' diagonal blocks
-      M.use.assign(M.col.size(), 0);
-      M.lu_start.assign(NG + 1, 0);
-      for (int32_t g = 0; g < NG; ++g)
-      {
-        const int64_t k = M.group_start[g + 1] - M.group_start[g];
-        M.lu_start[g + 1] = M.lu_start[g] + k * nb * k * nb;
-      }
       M.lu.assign(M.lu_start[NG], 0.0);
       M.piv.assign(M.group_box.size() * nb, 0);
       for (int32_t g = 0; g < NG; ++g)
@@ -4281,12 +4463,11 @@ namespace PhaseSpaceRTE
         {
           const int32_t I = M.group_box[M.group_start[g] + a];
           for (int64_t q = M.row_start[I]; q < M.row_start[I + 1]; ++q)
-            if (group[M.col[q]] == g)
+            if (S.group_of_box[M.col[q]] == g)
             {
               const unsigned int c2 = std::find(&M.group_box[M.group_start[g]], &M.group_box[M.group_start[g + 1]],
                                                 M.col[q]) -
                                       &M.group_box[M.group_start[g]];
-              M.use[q] = 2;
               for (unsigned int r = 0; r < nb; ++r)
                 for (unsigned int s = 0; s < nb; ++s)
                   Lg[(a * nb + r) * k * nb + c2 * nb + s] = M.val[q * nb * nb + r * nb + s];
@@ -4294,87 +4475,6 @@ namespace PhaseSpaceRTE
         }
         lu_factor(Lg, &M.piv[M.group_start[g] * nb], k * nb);
       }
-
-      // sweep order of the groups: flow order (Kahn) without the interface
-      // reflections; remaining cycles broken at the waiting group of smallest
-      // priority = mean direction . centre, as on the fine level
-      std::vector<double> prio(NG, std::numeric_limits<double>::max());
-      for (int32_t g = 0; g < NG; ++g)
-        for (int64_t a = M.group_start[g]; a < M.group_start[g + 1]; ++a)
-        {
-          const CellD &         B = M.boxes[M.group_box[a]];
-          std::array<double, 2> lo, hi;
-          ps.angular_box(B, lo, hi);
-          double        xc[3] = {0.5, 0.5, 0.5};
-          Point<dx>     x;
-          Tensor<2, dx> J;
-          map(geo(B), xc, x, J);
-          prio[g] = std::min(prio[g], ProblemData<dx>::direction(0.5 * (lo[0] + hi[0]), 0.5 * (lo[1] + hi[1])) * x);
-        }
-      std::vector<int32_t> indeg(NG, 0), out_start(NG + 1, 0), out;
-      const auto           edge = [&](const int32_t I, const int64_t q) {
-        return M.use[q] != 2 && !(kinds[q] & 2) && group[M.col[q]] != group[I];
-      };
-      for (int32_t I = 0; I < NB; ++I)
-        for (int64_t q = M.row_start[I]; q < M.row_start[I + 1]; ++q)
-          if (edge(I, q))
-          {
-            ++indeg[group[I]];
-            ++out_start[group[M.col[q]] + 1];
-          }
-      for (int32_t g = 0; g < NG; ++g)
-        out_start[g + 1] += out_start[g];
-      out.resize(out_start[NG]);
-      {
-        std::vector<int32_t> fill(out_start.begin(), out_start.end() - 1);
-        for (int32_t I = 0; I < NB; ++I)
-          for (int64_t q = M.row_start[I]; q < M.row_start[I + 1]; ++q)
-            if (edge(I, q))
-              out[fill[group[M.col[q]]]++] = group[I];
-      }
-      using Item = std::pair<double, int32_t>;
-      std::priority_queue<Item, std::vector<Item>, std::greater<Item>> ready;
-      std::set<Item>                                                    waiting;
-      std::vector<char>                                                 queued(NG, 0);
-      for (int32_t g = 0; g < NG; ++g)
-        if (indeg[g] == 0)
-        {
-          ready.push({prio[g], g});
-          queued[g] = 1;
-        }
-        else
-          waiting.insert({prio[g], g});
-      M.group_order.clear();
-      while (int32_t(M.group_order.size()) < NG)
-      {
-        if (ready.empty())
-        {
-          const Item it = *waiting.begin();
-          waiting.erase(waiting.begin());
-          ready.push(it);
-          queued[it.second] = 1;
-        }
-        const int32_t g = ready.top().second;
-        ready.pop();
-        M.group_order.push_back(g);
-        for (int32_t k = out_start[g]; k < out_start[g + 1]; ++k)
-        {
-          const int32_t h = out[k];
-          if (--indeg[h] == 0 && !queued[h])
-          {
-            waiting.erase({prio[h], h});
-            ready.push({prio[h], h});
-            queued[h] = 1;
-          }
-        }
-      }
-      std::vector<int32_t> pos(NG);
-      for (int32_t k = 0; k < NG; ++k)
-        pos[M.group_order[k]] = k;
-      for (int32_t I = 0; I < NB; ++I)
-        for (int64_t q = M.row_start[I]; q < M.row_start[I + 1]; ++q)
-          if (M.use[q] != 2)
-            M.use[q] = pos[group[M.col[q]]] < pos[group[I]];
     }
     M.setup_time = Utilities::MPI::max(clock.wall_time(), comm);
     M.n_solves = M.n_inner = 0;
