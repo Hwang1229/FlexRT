@@ -34,11 +34,12 @@ and all results is in [`docs/report/`](docs/report/) (`report.pdf`, built by `do
 | `examples/hyper_RTE_space_angle_adaptive.cc` | route A, 2D and 3D space |
 | `examples/hyper_RTE_space_angle_adaptive_B.cc` | route B, 2D and 3D space |
 | `examples/source_exact_check.cc` | verification of the exact uncollided flux of the box source |
-| `examples/phase_space/` | route C: the 4D/5D phase-space solver `rte_phase_space.cc` with optics (`rte_optics.h`, `rte_brdf.h`), hp and a posteriori estimators |
-| `hyperforest/` | the hyperforest library (header-only) and its tests |
+| `examples/phase_space/` | route C: the 4D/5D phase-space solver `rte_phase_space.cc` with optics (`rte_optics.h`, `rte_brdf.h`), hp, a posteriori estimators and the frequency axis (`phase_space3.h`, `test_phase_space3.cc`) |
+| `hyperforest/` | the hyperforest library (header-only) and its tests (D = 2–6, `PhaseSpace<dx,ds>` with ds = 2, 3) |
 | `original/` | the four original programs, unchanged |
 | `FlexRT/` | the earlier FlexRT program of this repository (Hang Wang, Ershadul, 2024), unchanged; needs the Hyper_deal version of deal.II 9.6 (`AngleExtrusion`) and is built in its own directory |
 | `tools/` | reference solvers and plotting scripts |
+| `hyperforest/tools/ec_multifreq.py`, `plot_ec_multifreq.py` | multi-frequency driver of `case=ec-slab` (one run per frequency, the spectrum with the per-frequency scale of `meta.json`) and its figures |
 | `runs/`, `hyperforest/runs/` | results: figures, convergence tables, write-ups (large field output is not tracked; regenerate it with the commands below) |
 | `docs/report/` | technical report (LaTeX) |
 | `CHANGES.md` | changes to the original code: bug list, verification, performance (Chinese) |
@@ -52,7 +53,7 @@ and all results is in [`docs/report/`](docs/report/) (`report.pdf`, built by `do
 ```bash
 mkdir -p build-release && cd build-release
 cmake -G Ninja -DCMAKE_BUILD_TYPE=Release .. && ninja      # all programs and tests
-ctest                                                       # 44 tests, about 2–3 minutes
+ctest                                                       # 63 tests, about 15 minutes (the D = 6 forest check dominates)
 ```
 
 `build-release/` then contains `plane_parallel`, `plane_parallel_phase`, `axisymmetric`,
@@ -207,14 +208,17 @@ mpirun -np <P> build-release/rte_phase_space [options]      # from the repositor
 | Option | Meaning (default) |
 |---|---|
 | `mode=solve\|equilibrium\|linear` | solve a case, or the exactness tests I ≡ 1 / linear (solve) |
-| `case=...` | `searchlight`, `slab`, `source`, `mirror-box`, `grin-searchlight[-x]`, `grin-layered`, `grin-radial`, `grin-slab`, `grin-slab2`, `mms`, `fresnel-eq`, `diffuse-box`, `diffuse-eq`, `brdf-box`, `brdf-eq`, `parabola` (searchlight) |
+| `case=...` | `searchlight`, `slab`, `source`, `mirror-box`, `grin-searchlight[-x]`, `grin-layered`, `grin-radial`, `grin-slab`, `grin-slab2`, `mms`, `fresnel-eq`, `diffuse-box`, `diffuse-eq`, `brdf-box`, `brdf-eq`, `parabola` (searchlight), `ec-slab` (`ec=<table>`), `nu-slab` (frequency axis) |
 | `dim=2\|3` | spatial dimension: 4D or 5D phase space (2) |
 | `level`, `max_level`, `cycles`, `growth`, `uniform` | initial level, finest level, adaptive cycles, dof growth per cycle, uniform refinement (2, 8, 6, 1, 0) |
 | `mesh=square\|layers:<N>\|distorted:<f>\|<file>.msh` | coarse spatial mesh (square) |
 | `sigma`, `beta`, `phase=iso\|lin\|rayleigh\|f2\|hg:<g>:<L>`, `omega` | scattering, extinction, phase function, albedo of the graded-index cases (0, 1, iso, 0) |
 | `walls=id:<s\|f\|d\|b>v,...`, `fresnel`, `brdf=norm\|literal`, `brdf_level` | walls: specular ρ_s, Fresnel n_ext, diffuse ρ_d, BRDF a_b[:ρ_b]; Fresnel at material interfaces (1); BRDF normalization; panel level (3) |
-| `coarse=none\|mirror`, `coarse_tol` | coarse space for light trapped between two mirrors (none) |
+| `coarse=none\|mirror`, `coarse_tol` | coarse space for light trapped between two mirrors (none); with `dn=1` it is built and released per frequency box |
 | `px`, `ps` | polynomial degree in space / angle (1, 1) |
+| `dn=0\|1`, `pn`, `nnu`, `nu=<lo>:<hi>` | frequency axis of the phase space (section 6.9): number of frequency axes, polynomial degree in frequency, boxes per spatial tree, range of the log-uniform boxes (0, 0, 1, 1:2) |
+| `nu_beta`, `nu_breaks` | frequency-dependent coefficients: piecewise-constant values and their kinks in ν (`case=nu-slab`) |
+| `ec_dir`, `ec_meta`, `nu_tol` | `case=ec-slab` with all frequencies in one run: the table directory, its `meta.json` (XW, scale) and the tolerance of the per-box check (1e-10) |
 | `hp=0\|1`, `degrees=uniform\|random`, `px_max`, `ps_min`, `ps_max`, `hp_smooth`, `hp_coarsen`, `hp_split`, `split_out` | per-element degrees and hp-adaptivity |
 | `estimator=jump\|residual\|dwr` | marking indicator: face jumps, element residual + inflow jumps, dual-weighted residual (jump) |
 | `qoi=disk:<x0>:<y0>:<r>\|ring:<r0>:<w>` | quantity of interest (4D only): smooth average of the scalar flux over a detector disk or a ring around the source; needed for `dwr` and `enrich-goal` (none) |
@@ -229,7 +233,7 @@ index, no reflecting walls or interfaces, σ_s = 0 and `coarse=none` (section 6.
 
 ### 6.1 Exactness tests
 
-`ctest` in `build-release` runs 44 tests:
+`ctest` in `build-release` runs 63 tests:
 
 - the forest and the deal.II adapter against brute force;
 - `linear` and `equilibrium` on nonconforming random meshes (square, distorted, gmsh with a hole, 5D with 64 moments);
@@ -237,7 +241,10 @@ index, no reflecting walls or interfaces, σ_s = 0 and `coarse=none` (section 6.
 - higher and per-element degrees;
 - the estimators for the linear solution: the residual and DWR contributions vanish, the enriched
   element problems reproduce u_h and the adjoint element problem reproduces z_h, and the duality
-  j·u_h = z_h·b holds (distorted meshes, random degrees, both QoI weights; `estimators_*`).
+  j·u_h = z_h·b holds (distorted meshes, random degrees, both QoI weights; `estimators_*`);
+- the frequency axis (`dn=1`): the three-factor phase space (`phase_space3_np*`) and the frequency
+  boxes with walls, `pn=0` and `pn=1`, `coarse=mirror`, the solve per box and the `case=ec-slab`
+  multi-frequency run (`phase_space_nu_*`).
 
 All are exact to 1e-11…1e-15.
 
@@ -412,6 +419,39 @@ Full tables: [`hyperforest/runs/estimators/tables.md`](hyperforest/runs/estimato
 ![estimators: angular resolution of jump and DWR marking](hyperforest/runs/estimators/angular_resolution.png)
 ![estimators: hp decision rules](hyperforest/runs/estimators/hp.png)
 
+### 6.9 Frequency axis (`dn=1`)
+
+`dn=1` adds a frequency axis to the phase space: X × S × N with N = ν, so 2D space
+gives 5D and 3D space 6D. The axis is the axis of ln ν (`nu=<lo>:<hi>` gives
+log-uniform boxes, `nnu` of them per spatial tree) and the polynomial degree in
+frequency is `pn` (0: the solution is constant in a box, which is exact as long as
+the coefficients are constant there). The frequency faces carry no flux and no
+inflow data, so the boxes are independent transport problems: they are solved one
+after another, each with its own Krylov space, its own tolerance and its own
+mirror coarse space (`coarse=mirror` is built and released per box).
+
+With `dn=1` there is no scattering (hence no moment mesh and no scalar flux φ), no
+graded index or Fresnel interfaces, no diffuse or BRDF walls, `estimator=jump`,
+`hp=0`, `degrees=uniform`, and `D·level ≤ 62`.
+
+- `case=nu-slab` is the synthetic test: the extinction is piecewise constant in ν
+  (`nu_beta=<v0>:<v1>:...`, kinks `nu_breaks=`), and the net loss of every box is
+  compared with the two-factor phase space.
+- `case=ec-slab` with `ec_dir=<tables>` and `ec_meta=<meta.json>` runs all
+  frequencies in one run: 48 log-uniform boxes with the `XW` of `meta.json` as the
+  box centres, one table per box.
+- Outputs: `ecloss-nu-<tag>.csv` (per box: net loss, wall outflow, F0, F1, ratio,
+  dofs; the `*_norm` columns are densities per unit ν) and
+  `ecloss-nuprof-<tag>.csv` (the profile per box).
+
+Production case (`case=ec-slab` N64L1p4, 48 frequencies, 16 ranks): 12 288 trees,
+393 216 elements, 39 321 600 dofs, one FGMRES iteration per box, about 10 minutes
+wall clock, 3.6 GB per rank. The per-box net losses agree with 48 separate
+single-frequency runs (`hyperforest/tools/ec_multifreq.py`) to 4.55e-11 relative,
+which is the print precision of the reference.
+
+---
+
 ## 7. Ray-effect benchmark (box source)
 
 An isotropic source on [0.4375, 0.5625]² in a purely absorbing medium with vacuum walls has an exact
@@ -455,6 +495,7 @@ python3 ../../tools/plot_ray_effect.py beta=0.001
 | `hyperforest/tools/plot_degrees.py`, `plot_hp.py`, `plot_split.py`, `hp_table.py`, `analyze_split.py` | polynomial degrees, hp, direction split |
 | `hyperforest/tools/plot_optics.py` | optics |
 | `hyperforest/tools/plot_estimators.py` | estimators and hp decision rules (figures and `tables.md`) |
+| `hyperforest/tools/plot_ec_multifreq.py` | spectrum of the multi-frequency `case=ec-slab` runs (`ec_multifreq.py`): the net loss against the exact reference, the profile P(x, ν) and the energy check |
 
 ## Memory and run time
 
@@ -464,6 +505,10 @@ On a 24 GB machine:
   (Q1 × Q1). With higher degrees the diagonal blocks grow with (dofs per element)².
 - **Practical limits.** About 10–15M dofs in 3D for routes A/B, and about 25M dofs in 4D for
   route C on 8 ranks.
+- **Frequency axis.** The 48 frequencies of the `case=ec-slab` production case (5D,
+  39.3M dofs) take about 10 minutes on 16 ranks with 3.6 GB per rank; the boxes are
+  solved one after another (the forest cannot be partitioned along the frequency
+  trees, and deal.II's partitioner needs a non-empty owned range on every rank).
 - **Running large cases.**
   - Run large cases one at a time.
   - Limit them with `max_level` / `cycles`.

@@ -22,10 +22,12 @@ include/hyperforest/
   dealii.h         deal.II 接口：粗网格→连接关系、d-线性几何、PhaseSpace<dx,ds>、
                    make_partitioner（每叶子定长或变长 dof）、TensorDG<dx,ds>（FE_DGQ⊗FE_DGQ，阶数 ≥ 0，
                    加密/粗化时的解迁移）、transfer_hp（不同阶之间的迁移）、Legendre 模态变换
-tests/test_forest.cc   核心算法 vs 暴力几何判定（D = 2..5，含周期，1/3/4/7 个进程）
+tests/test_forest.cc   核心算法 vs 暴力几何判定（D = 2..6，含周期，1/3/4/7 个进程）
 tests/test_dealii.cc   旋转/反射的树面（hyper_ball、hyper_shell、gmsh）、相空间乘积、分布式向量 ghost、FE_DGQ 一致性、
-                       hp：p=0、Legendre 变换、transfer_hp、变长 dof 的 ghost 和迁移
-（相空间求解器在仓库根目录的 examples/phase_space/：rte_phase_space.cc、rte_optics.h、rte_brdf.h）
+                       hp：p=0、Legendre 变换、transfer_hp、变长 dof 的 ghost 和迁移；
+                       相空间 ds = 2 与 ds = 3（D = 4..6）
+（相空间求解器在仓库根目录的 examples/phase_space/：rte_phase_space.cc、rte_optics.h、rte_brdf.h、
+  phase_space3.h（三因子相空间 X×S×N，频率轴）与 test_phase_space3.cc）
 tools/plot_phase_space.py     作图
 tools/plot_hp.py, plot_split.py, hp_table.py, analyze_split.py   hp 比较和方向分解诊断（第 4 节）
 tools/plot_estimators.py      后验估计子、DWR 和 hp 判据的比较（第 4 节）
@@ -83,7 +85,7 @@ for (int i = 0; i < forest.n_local(); ++i)
 ## 3. 构建和测试
 
 ```bash
-# 整个仓库（推荐）：所有程序 + 44 个测试
+# 整个仓库（推荐）：所有程序 + 63 个测试
 mkdir -p build-release && cd build-release
 cmake -G Ninja -DCMAKE_BUILD_TYPE=Release .. && ninja && ctest
 
@@ -92,11 +94,13 @@ cd hyperforest && mkdir -p build-release && cd build-release
 cmake -G Ninja -DCMAKE_BUILD_TYPE=Release .. && ninja && ctest
 ```
 
-44 个测试全部通过（第 5 节的光学测试 13 个，`degree_*` 是高阶多项式的 8 个，`hp_*` 是逐单元阶数的 10 个，`estimators_*` 是后验估计子的 5 个）：
+63 个测试全部通过（原有 44 个：第 5 节的光学测试 13 个，`degree_*` 是高阶多项式的 8 个，`hp_*` 是逐单元阶数的 10 个，`estimators_*` 是后验估计子的 5 个；新增 19 个：三因子相空间 `phase_space3_np*` 2 个，频率轴 `phase_space_nu_*` 17 个）：
 
 | 测试 | 内容 |
 |---|---|
-| `forest_np{1,3,4}` | 覆盖 D=2,3,4,5，含周期方向。所有结果都和"按坐标暴力判断相邻"逐项比对：<br>• 随机加密、2:1 平衡、加权分区和 `transfer_fixed`、粗化<br>• `relation`<br>• ghost 层：期望的 ghost 一个不少<br>• `face_neighbors`：数目、面片覆盖面积为 1、两侧算出的面上点一致<br>• `exchange_ghost_data` |
+| `phase_space3_np{1,3}` | 三因子相空间 X×S×N（`examples/phase_space/phase_space3.h`）：树编号、面拓扑（对照暴力判定）、盒子铺满、基函数与 `FE_DGQ` 对比、`transfer` 与 `transfer_hp3`，(dx,ds,dn) = (2,2,1) 与 (3,2,1) |
+| `phase_space_nu_*` | 频率轴（`dn=1`）：带镜面壁的 `linear` / `searchlight` / `mirror-box`（`pn=0` 与 `pn=1`）、`coarse=mirror`、按 ν 箱求解、`case=ec-slab` 多频（`ec_dir` / `ec_meta`） |
+| `forest_np{1,3,4}` | 覆盖 D=2,3,4,5,6，含周期方向。所有结果都和"按坐标暴力判断相邻"逐项比对：<br>• 随机加密、2:1 平衡、加权分区和 `transfer_fixed`、粗化<br>• `relation`<br>• ghost 层：期望的 ghost 一个不少<br>• `face_neighbors`：数目、面片覆盖面积为 1、两侧算出的面上点一致<br>• `exchange_ghost_data` |
 | `dealii_np{1,4}` | • 树面连接：hyper_ball<2>（8 个旋转面）、gmsh square_with_hole（316 个）、hyper_ball<3> 和 hyper_shell<3>（各 24 个）。加密后，从两侧单元的几何映射算出的面上物理点差 ≤ 4e-16<br>• 相空间 X×S，角度优先和空间优先两种编号<br>• `make_partitioner` 的 ghost 值<br>• `TensorLagrange` 和 `FE_DGQ` p=0..3 逐点一致；Legendre 变换满足 Parseval<br>• `TensorDG` 迁移误差 1e-13；`transfer_hp`（混合阶的子单元、粗化、降阶）7e-15<br>• 变长 dof：`make_partitioner(forest, n_i, layout)` 的 ghost 值、加权分区后 `transfer_variable` 的数据 |
 | `degree_*` | 空间、角度用不同阶数（`px=`、`ps=`）时的精确性，节点误差 1e-12 到 1e-14：<br>• `mms`（梯度折射率 + 镜面/Fresnel 墙 + 界面）加上角度二次项 0.05φ²+0.1μ²+0.03\|φ\|μ（ps≥2）和空间二次项 0.1x²+0.05y²（px≥2）；2D 的 p12、p22，3D 的 p12<br>• `equilibrium`、`fresnel-eq`、`diffuse-eq`、`brdf-eq` 的 p12，3D `diffuse-eq` 的 p21 |
 | `hp_random_*` | 逐单元随机阶数（px ∈ {1,2}，ps ∈ {ps_min..2}，每轮重抽 30%）+ 随机 h 加密/粗化：`linear`、`mms`（2D、3D）在 ps ≥ 1 下，`equilibrium`（square_with_hole；5D f2）、`diffuse-eq`、`fresnel-eq`、`brdf-eq` 含 ps = 0；节点误差 1e-11 到 1e-14，每次加密后 h/p 迁移也必须精确 |
