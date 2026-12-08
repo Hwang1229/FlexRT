@@ -87,6 +87,7 @@
 #include "rte_optics.h"
 
 #include <sys/stat.h>
+#include <chrono>
 #include <deque>
 #include <fstream>
 #include <iomanip>
@@ -108,6 +109,12 @@ namespace PhaseSpaceRTE
   using hf3::TensorDGT;
 
   using VectorType = LinearAlgebra::distributed::Vector<double>;
+
+  // wall clock of the phase timers: one read per bucket boundary
+  inline double tnow()
+  {
+    return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+  }
 
   struct Parameters
   {
@@ -983,6 +990,41 @@ namespace PhaseSpaceRTE
                  std::array<double, 3> &dz) const;
     unsigned int        last_its = 0;
     mutable TimerOutput timer;
+
+    // Phase timers of the two expensive setup phases: per-rank accumulators,
+    // filled by a rolling clock (tnow()) at the natural boundaries of the
+    // code, reduced and printed once at the end of run(). No collective is
+    // called inside the phases, none inside a single-rank branch.
+    enum AsmBucket
+    {
+      asm_prologue,    // Gauss tables, basis values, allocations before the loop
+      asm_volume_quad, // element geometry + volume quadrature + sources
+      asm_local_fill,  // the six-fold accumulation into the local matrix A
+      asm_face_quad,   // plain / inflow / angular faces, with their fused fill
+      asm_offvals,     // offs.push_back + off_vals.insert
+      asm_coupling,    // for_each_coupling_point (walls, interfaces) + find_leaf
+      asm_lu,          // std::copy into diag + lu_factor
+      asm_other,       // element loop overhead
+      n_asm_buckets
+    };
+    enum MirBucket
+    {
+      mir_geom,       // boxes, MPI_Allgather/Allgatherv, of_local
+      mir_prolong_lu, // mirror_prolongation + lu_vmult_block
+      mir_add_diag,   // add(I, I, 0, nullptr): the diagonal product
+      mir_offdiag,    // P_j, T = B P_j, add(I, J, kind, &rows)
+      mir_gather,     // buffer, MPI_Gather/Gatherv
+      mir_merge,     // the merge of the received blocks on the root
+      mir_groups,     // structure, groups (union-find), block values
+      mir_order,      // sweep order of the groups (Kahn + priority queue)
+      mir_grouplu,    // assembly + lu_factor of the groups' diagonal blocks
+      mir_other,      // checks, the final max of the setup time
+      n_mir_buckets
+    };
+    mutable std::array<double, n_asm_buckets> t_asm{};
+    mutable std::array<double, n_mir_buckets> t_mir{};
+    mutable unsigned int                      t_asm_calls = 0, t_mir_calls = 0;
+    void                                      print_phase_timers(const double wall);
   };
 
 
@@ -1997,6 +2039,14 @@ namespace PhaseSpaceRTE
   void Problem<dx, ds, dn>::assemble()
   {
     TimerOutput::Scope t(timer, "assemble");
+    // phase timers: a rolling clock, one read per bucket boundary; tick(b)
+    // charges the time since the previous tick to bucket b
+    double     tm = tnow();
+    const auto tick = [&](const int bucket) {
+      const double tn = tnow();
+      t_asm[bucket] += tn - tm;
+      tm = tn;
+    };
     const int32_t      N = forest->n_local();
     diag_start.assign(N + 1, 0);
     for (int32_t i = 0; i < N; ++i)
@@ -2060,6 +2110,7 @@ namespace PhaseSpaceRTE
     const auto nb_fe = [&](const hf::FaceNeighbor<D> &nb) -> const ElementFE & {
       return nb.ghost ? *fes[gcode[nb.index]] : efe(nb.index);
     };
+    tick(asm_prologue);
 
     for (int32_t i = 0; i < N; ++i)
     {
@@ -2181,6 +2232,7 @@ namespace PhaseSpaceRTE
                     G[ix * nX + jx] += vi * (AD.s[a] * grad[q][jx] + bq * qx_val[q][jx]);
                 }
               }
+              tick(asm_volume_quad);
               for (unsigned int ix = 0; ix < nX; ++ix)
                 for (unsigned int is = 0; is < nS; ++is)
                   for (unsigned int jx = 0; jx < nX; ++jx)
@@ -2191,6 +2243,7 @@ namespace PhaseSpaceRTE
                         for (unsigned int jn = 0; jn < nN; ++jn)
                           A[E.dof(ix, is, in) * n + E.dof(jx, js, jn)] += gij * psi[js] * mass[in * nN + jn];
                   }
+                  tick(asm_local_fill);
             }
           }
           else
@@ -2206,6 +2259,7 @@ namespace PhaseSpaceRTE
                   G[ix * nX + jx] += vi * (AD.s[a] * grad[q][jx] + bq * qx_val[q][jx]);
               }
             }
+            tick(asm_volume_quad);
             for (unsigned int ix = 0; ix < nX; ++ix)
               for (unsigned int is = 0; is < nS; ++is)
                 for (unsigned int jx = 0; jx < nX; ++jx)
@@ -2216,11 +2270,13 @@ namespace PhaseSpaceRTE
                       for (unsigned int jn = 0; jn < nN; ++jn)
                         A[E.dof(ix, is, in) * n + E.dof(jx, js, jn)] += gij * psi[js] * nu_mass[in * nN + jn];
                 }
+                tick(asm_local_fill);
           }
         }
         else
         {
           // graded index: + (dphi/ds d/dphi + dmu/ds d/dmu) u - 2 (g.s) u
+          tick(asm_volume_quad);
           const double *dpsi = &AD.dpsi[a * nS * 2];
           for (unsigned int q = 0; q < qvol.size(); ++q)
           {
@@ -2244,6 +2300,7 @@ namespace PhaseSpaceRTE
                 }
               }
           }
+          tick(asm_local_fill);
         }
         if (!segs.empty())
         {
@@ -2289,11 +2346,14 @@ namespace PhaseSpaceRTE
                       JxW[q] * AD.w[a] * src * qx_val[q][ix] * psi[is] * dnu * nu_row[in];
           }
         }
+        tick(asm_volume_quad);
       }
+      tick(asm_other);
 
       // inflow faces (s . n < 0) of the spatial faces: -(s.n) (u - u_ext) v
       for (int f = 0; f < 2 * dx; ++f)
       {
+        tick(asm_face_quad);
         int       bid;
         const int kind = face_kind(c, f, bid);
         if (kind > 0)
@@ -2372,11 +2432,13 @@ namespace PhaseSpaceRTE
                 for (const unsigned int a : rows)
                   b[a] += ww * gdata * vc[a];
             });
+          tick(asm_coupling);
           for (const auto &kv : blocks)
           {
             offs.push_back({kv.first.first, int8_t(f), int8_t(kv.first.second), int64_t(off_vals.size())});
             off_vals.insert(off_vals.end(), kv.second.begin(), kv.second.end());
           }
+          tick(asm_offvals);
           continue;
         }
         forest->face_neighbors(i, f, nbs);
@@ -2476,12 +2538,14 @@ namespace PhaseSpaceRTE
               any = true;
             }
           }
+          tick(asm_face_quad);
           if (any)
           {
             offs.push_back({nbs[p].ghost ? -nbs[p].index - 1 : nbs[p].index, int8_t(f), int8_t(nfc),
                             int64_t(off_vals.size())});
             off_vals.insert(off_vals.end(), B.begin(), B.end());
           }
+          tick(asm_offvals);
         }
 
         // inflow data on boundary faces, with fine rules where needed
@@ -2609,6 +2673,7 @@ namespace PhaseSpaceRTE
           }
         }
       }
+      tick(asm_face_quad);
 
       // graded index: upwind flux on the angular faces, inflow where the
       // angular velocity (dphi/ds, dmu/ds) points into the element; the sign
@@ -2618,6 +2683,7 @@ namespace PhaseSpaceRTE
       if (optics.graded)
         for (int f = 2 * dx; f < 2 * dx + 2 * ds; ++f)
         {
+          tick(asm_face_quad);
           forest->face_neighbors(i, f, nbs); // empty at mu = mu_min, 1: no flux there
           const int    a_n  = f / 2 - dx;   // 0: face phi = const, 1: mu = const
           const int    a_t  = 1 - a_n;      // tangential angular axis
@@ -2721,6 +2787,7 @@ namespace PhaseSpaceRTE
                 any = true;
               }
             }
+            tick(asm_face_quad);
             if (any)
             {
               if (!nb.ghost && nb.index == i) // periodic phi with a single angular cell
@@ -2734,14 +2801,18 @@ namespace PhaseSpaceRTE
                               int64_t(off_vals.size())});
               off_vals.insert(off_vals.end(), B.begin(), B.end());
             }
+            tick(asm_offvals);
           }
         }
+      tick(asm_face_quad);
 
       std::copy(A.begin(), A.begin() + size_t(n) * n, diag.begin() + diag_start[i]);
       lu_factor(&diag[diag_start[i]], &piv[layout.local_start[i]], n);
       row_start[i + 1] = offs.size();
+      tick(asm_lu);
     }
     t.stop();
+    ++t_asm_calls;
     build_sweep_order();
   }
 
@@ -4073,6 +4144,15 @@ namespace PhaseSpaceRTE
   {
     TimerOutput::Scope t(timer, "coarse space");
     Timer              clock;
+    // phase timers: a rolling clock, one read per bucket boundary; tick(b)
+    // charges the time since the previous tick to bucket b. Per-rank only:
+    // no collective here, none inside the rank-0 branch below.
+    double     tm = tnow();
+    const auto tick = [&](const int bucket) {
+      const double tn = tnow();
+      t_mir[bucket] += tn - tm;
+      tm = tn;
+    };
     AssertThrow(!prm.hp && prm.degrees == "uniform", ExcMessage("coarse=mirror needs uniform degrees"));
     const ElementFE &  E0 = base_fe();
     const unsigned int n = E0.n, nS = E0.nS;
@@ -4165,6 +4245,7 @@ namespace PhaseSpaceRTE
     M.of_local.assign(forest->n_local(), -1);
     for (int32_t i = c0; i < c1; ++i)
       M.of_local[i] = mirror_box(forest->local_cell(i));
+    tick(mir_geom);
 
     // Galerkin products P_i^T A_ij P_j of the local rows; blocks from mirror
     // reflections (kind 1) and reflections at interfaces (kind 2) are marked
@@ -4219,7 +4300,9 @@ namespace PhaseSpaceRTE
               for (unsigned int d = 0; d < nb; ++d)
                 T[a * nb + d] += Ai[a * n + c2] * Pi[c2 * nb + d];
       }
+      tick(mir_prolong_lu);
       add(I, I, 0, nullptr);
+      tick(mir_add_diag);
       for (int64_t k = row_start[i]; k < row_start[i + 1]; ++k)
       {
         const OffBlock &ob = offs[k];
@@ -4246,6 +4329,7 @@ namespace PhaseSpaceRTE
                 T[a * nb + d] += B[a * cols.size() + c2] * Pj[cols[c2] * nb + d];
         add(I, J, kind, &rows);
       }
+      tick(mir_offdiag);
     }
 
     // to rank 0: (I, J, kind, values)
@@ -4259,6 +4343,7 @@ namespace PhaseSpaceRTE
       buf.insert(buf.end(), kv.second.v.begin(), kv.second.v.end());
     }
     blocks.clear();
+    tick(mir_gather);
     int cnt = buf.size();
     MPI_Gather(&cnt, 1, MPI_INT, counts.data(), 1, MPI_INT, op_root, op_comm);
     std::vector<double> allb;
@@ -4271,6 +4356,7 @@ namespace PhaseSpaceRTE
     MPI_Gatherv(buf.data(), cnt, MPI_DOUBLE, allb.data(), counts.data(), displs.data(), MPI_DOUBLE, op_root,
                 op_comm);
     buf = std::vector<double>();
+    tick(mir_gather);
     if (op_rank == op_root)
     {
       for (size_t p = 0; p < allb.size(); p += 3 + nb * nb)
@@ -4282,6 +4368,7 @@ namespace PhaseSpaceRTE
           blk.v[a] += allb[p + 3 + a];
       }
       allb = std::vector<double>();
+      tick(mir_merge);
       const int32_t NB = M.boxes.size();
       // The structure of the operator (the rows, the columns, the kind of
       // every block, the groups of the mirror images, their use in the sweep
@@ -4331,6 +4418,7 @@ namespace PhaseSpaceRTE
         for (const auto &kv : blocks)
           M.val.insert(M.val.end(), kv.second.v.begin(), kv.second.v.end());
         blocks.clear();
+        tick(mir_groups);
       }
       else
       {
@@ -4409,6 +4497,7 @@ namespace PhaseSpaceRTE
                 S.use[q] = 2;
           }
 
+        tick(mir_groups);
         // sweep order of the groups: flow order (Kahn) without the interface
         // reflections; remaining cycles broken at the waiting group of smallest
         // priority = mean direction . centre, as on the fine level
@@ -4489,6 +4578,7 @@ namespace PhaseSpaceRTE
           for (int64_t q = S.row_start[I]; q < S.row_start[I + 1]; ++q)
             if (S.use[q] != 2)
               S.use[q] = pos[S.group_of_box[S.col[q]]] < pos[S.group_of_box[I]];
+        tick(mir_order);
         S.valid = true;
         // the structure of the operator
         M.row_start   = S.row_start;
@@ -4504,6 +4594,7 @@ namespace PhaseSpaceRTE
         for (const auto &kv : blocks)
           M.val.insert(M.val.end(), kv.second.v.begin(), kv.second.v.end());
         blocks.clear();
+        tick(mir_groups);
       }
       // LU of the groups' diagonal blocks: the values depend on the
       // coefficients of the box
@@ -4530,8 +4621,11 @@ namespace PhaseSpaceRTE
         }
         lu_factor(Lg, &M.piv[M.group_start[g] * nb], k * nb);
       }
+      tick(mir_grouplu);
     }
     M.setup_time = Utilities::MPI::max(clock.wall_time(), comm);
+    tick(mir_other);
+    ++t_mir_calls;
     M.n_solves = M.n_inner = 0;
   }
 
@@ -8852,6 +8946,52 @@ namespace PhaseSpaceRTE
   }
 
 
+  // Phase timers of assemble() and setup_mirror(): the per-rank buckets,
+  // reduced once here (all ranks reach this point) and printed on rank 0.
+  template <int dx, int ds, int dn>
+  void Problem<dx, ds, dn>::print_phase_timers(const double wall)
+  {
+    static const char *const asm_name[n_asm_buckets] = {
+      "prologue: rules, basis values",   "volume quadrature + sources", "local matrix fill (six-fold)",
+      "face quadrature (fused fill)",    "off-diagonal blocks -> off_vals", "coupling points + find_leaf",
+      "copy into diag + lu_factor",       "element loop overhead"};
+    static const char *const mir_name[n_mir_buckets] = {
+      "geometry: boxes, Allgather",      "prolongation + lu_vmult_block", "add(): diagonal product",
+      "off-diagonal: P_j, B P_j, add()", "gather: buffer, Gather/Gatherv", "merge on rank 0",
+      "structure, groups, block values", "group sweep order",              "group diagonal blocks: LU",
+      "other"};
+    const unsigned int P = Utilities::MPI::n_mpi_processes(comm);
+    std::vector<double> amax(t_asm.begin(), t_asm.end()), mmax(t_mir.begin(), t_mir.end());
+    std::vector<double> asum(amax.size()), msum(mmax.size());
+    MPI_Allreduce(amax.data(), asum.data(), int(amax.size()), MPI_DOUBLE, MPI_SUM, comm);
+    MPI_Allreduce(mmax.data(), msum.data(), int(mmax.size()), MPI_DOUBLE, MPI_SUM, comm);
+    MPI_Allreduce(MPI_IN_PLACE, amax.data(), int(amax.size()), MPI_DOUBLE, MPI_MAX, comm);
+    MPI_Allreduce(MPI_IN_PLACE, mmax.data(), int(mmax.size()), MPI_DOUBLE, MPI_MAX, comm);
+    const unsigned int na = Utilities::MPI::max(t_asm_calls, comm), nm = Utilities::MPI::max(t_mir_calls, comm);
+    double             sa = 0, sm = 0;
+    for (unsigned int b = 0; b < n_asm_buckets; ++b)
+      sa += amax[b];
+    for (unsigned int b = 0; b < n_mir_buckets; ++b)
+      sm += mmax[b];
+    pcout << "--- phase timers: " << P << " ranks, wall clock " << std::setprecision(3) << wall
+          << " s; per bucket: max over ranks [avg over ranks], share of the buckets, share of the wall clock"
+          << std::endl;
+    pcout << "assemble (" << na << " call(s)), sum of the buckets " << sa << " s" << std::endl;
+    for (unsigned int b = 0; b < n_asm_buckets; ++b)
+      pcout << "  " << std::setw(34) << std::left << asm_name[b] << std::right << std::setw(10)
+            << std::setprecision(3) << amax[b] << " s [" << std::setw(8) << asum[b] / P << "]" << std::setw(8)
+            << std::setprecision(2) << 100.0 * amax[b] / std::max(sa, 1e-300) << " %" << std::setw(8)
+            << 100.0 * amax[b] / std::max(wall, 1e-300) << " %" << std::endl;
+    pcout << "coarse space (" << nm << " call(s)), sum of the buckets " << sm << " s, " << (nm ? sm / nm : 0.0)
+          << " s per call" << std::endl;
+    for (unsigned int b = 0; b < n_mir_buckets; ++b)
+      pcout << "  " << std::setw(34) << std::left << mir_name[b] << std::right << std::setw(10)
+            << std::setprecision(3) << mmax[b] << " s [" << std::setw(8) << msum[b] / P << "]" << std::setw(8)
+            << std::setprecision(2) << 100.0 * mmax[b] / std::max(sm, 1e-300) << " %" << std::setw(8)
+            << 100.0 * mmax[b] / std::max(wall, 1e-300) << " %" << std::endl;
+  }
+
+
   template <int dx, int ds, int dn>
   void Problem<dx, ds, dn>::run()
   {
@@ -9009,6 +9149,7 @@ namespace PhaseSpaceRTE
         indicator_grid(cycle);
     }
     timer.print_wall_time_statistics(comm);
+    print_phase_timers(clock.wall_time());
     const auto ts = Utilities::MPI::min_max_avg(sweep_time, comm);
     const auto tw = Utilities::MPI::min_max_avg(sweep_wait, comm);
     pcout << "transport sweeps (" << n_sweeps << "): " << std::setprecision(3) << ts.avg << " s avg, "
